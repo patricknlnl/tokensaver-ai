@@ -2374,7 +2374,7 @@ export const register: Register = on => {
       />
     )
     const nieuweVersie = versieTekst(dezeVersie, leesStand(await $.fs.read(await versiePad($)).catch(() => '')).nieuwste)
-    const usd = (n: number) => `$${n.toFixed(2)}`
+    const usd = (n: number) => dollar(n)
     const tegoedHier = await leesTegoedHier($)
     const tegoedNu = saldo(tegoedHier)
     const welkomNu = tegoedNu > 0 ? tegoedHier.codes.find(isWelkom) : undefined
@@ -2425,7 +2425,7 @@ export const register: Register = on => {
     const weekDeel = (n: number) => {
       const w = aboWaarde(abo, n)
 
-      return w ? tr(`gelijk aan ${w.pct.toFixed(1).replace('.', ',')}% van een weeklimiet`, `equal to ${w.pct.toFixed(1)}% of a weekly limit`) : ''
+      return w ? tr(`evenveel als ${w.pct.toFixed(1).replace('.', ',')}% van je weeklimiet`, `worth ${w.pct.toFixed(1)}% of your weekly limit`) : ''
     }
     const delen = (v: Herkomst): [string, string] => {
       const alles = som(v)
@@ -2439,18 +2439,19 @@ export const register: Register = on => {
       if (Math.abs(v) < 0.005) return ['–', '']
       if (v < 0) return [dollar(v), tr('duurder per verzoek dan vóór de plugin', 'more per request than before the plugin')]
       const geteld = som(plus(vak.eigen, vak.instelling))
-      const naast = geteld < 0.005 ? '' : geteld <= v ? tr(`waarvan ${dollar(geteld)} geteld`, `of which ${dollar(geteld)} counted`) : tr(`geteld ${dollar(geteld)}`, `counted ${dollar(geteld)}`)
+      const naast = geteld < 0.005 ? '' : geteld <= v ? tr(`waarvan ${dollar(geteld)} live geteld`, `of which ${dollar(geteld)} counted live`) : tr(`live geteld ${dollar(geteld)}`, `counted live ${dollar(geteld)}`)
 
-      return [dollar(v), [tr('API-waarde, gemeten', 'API value, measured'), naast].filter(Boolean).join(' · ')]
+      return [dollar(v), naast]
     }
-    // the savings card's rows: what is counted, what is calculated afterwards, and with the per-request comparison what is left
+    // the savings card's rows: what is counted live, what is calculated afterwards, and with the per-request comparison what is left;
+    // each row says which of the three it is, in words that need no explanation
     const aantoonbaar = som(sb.totaal.eigen) + som(sb.totaal.instelling) + vensterExtra
     const rest = pv ? pvVerschil - aantoonbaar : 0
     const spaarRijen: [string, string, number, string][] = [
-      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(sb.totaal.eigen), tr('geteld', 'counted')],
-      ['b-instelling', tr('Door je instellingen', 'By your settings'), som(sb.totaal.instelling), tr('geteld', 'counted')],
-      ...(vensterExtra >= 0.005 ? [['b-venster', tr('Eerder samengevat, achteraf', 'Compacted earlier, afterwards'), vensterExtra, tr('berekend', 'calculated')] as [string, string, number, string]] : []),
-      ...(rest >= 0.005 ? [['b-rest', tr('Rest, niet aan één oorzaak toe te wijzen', 'Rest, not down to one cause'), rest, tr('gemeten verschil', 'measured difference')] as [string, string, number, string]] : []),
+      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(sb.totaal.eigen), tr('live geteld', 'counted live')],
+      ['b-instelling', tr('Door je instellingen', 'By your settings'), som(sb.totaal.instelling), tr('live geteld', 'counted live')],
+      ...(vensterExtra >= 0.005 ? [['b-venster', tr('Door eerder samenvatten', 'By compacting earlier'), vensterExtra, tr('achteraf berekend', 'calculated afterwards')] as [string, string, number, string]] : []),
+      ...(rest >= 0.005 ? [['b-rest', tr('Rest van het verschil', 'Rest of the difference'), rest, tr('niet geteld', 'not counted')] as [string, string, number, string]] : []),
     ]
     const WAAR_NAAM: Record<'nieuw' | 'uit' | 'lees', [string, string]> = {
       nieuw: ['Nieuw in de context (cache schrijven)', 'New in the context (cache writes)'],
@@ -2666,7 +2667,7 @@ export const register: Register = on => {
                 rij('t-licentie', tr('Nu', 'Now'), BETALEN_AAN && lic.betaald.length === 0 ? tr('je licentie zet alles open; er wordt niets afgeschreven', 'your licence opens everything; nothing is charged') : `${licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu)}${tr('; er wordt niets afgeschreven', '; nothing is charged')}`)
               ) : (
                 <Box flexDirection="column">
-                  {rij('t-tegoed', tr('Tegoed', 'Credit'), tegoedNu > 0 ? usd(tegoedNu) : '$0.00')}
+                  {rij('t-tegoed', tr('Tegoed', 'Credit'), usd(Math.max(0, tegoedNu)))}
                   {welkomNu && rij('t-welkom', tr('Welkomsttegoed', 'Welcome credit'), tr(`$${welkomNu.usd.toFixed(2).replace('.', ',')}: hiermee staan de betaalde onderdelen aan`, `$${welkomNu.usd.toFixed(2)}: this turns the paid parts on`))}
                   {rij('t-licentie', tr('Licentie', 'Licence'), licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu))}
                   {rij('t-af', tr('Afschrijving', 'Charge'), tr(`${Math.round(AANDEEL * 100)}% van de aantoonbare besparing`, `${Math.round(AANDEEL * 100)}% of the provable saving`))}
@@ -3021,7 +3022,7 @@ export const register: Register = on => {
                   {dollar(pvVerschil)}
                 </Text>
                 <Text dimColor>
-                  {[tr(`minder dan vóór de plugin: ${pv.kop} per verzoek`, `less than before the plugin: ${pv.kop} per request`), tr('API-waarde, gemeten', 'API value, measured'), weekDeel(pvVerschil)]
+                  {[tr('minder dan als elk verzoek het gemiddelde van de 3 weken vóór de plugin had gekost', 'less than if every request had cost the average of the 3 weeks before the plugin'), tr('API-waarde', 'API value'), weekDeel(pvVerschil)]
                     .filter(Boolean)
                     .join(' · ')}
                 </Text>
@@ -3043,19 +3044,26 @@ export const register: Register = on => {
                   <Text>{Math.abs(v) < 0.005 ? '–' : `${dollar(v)} ${soort}`}</Text>
                 </Box>
               ))}
-              {pv && pvVerschil > 0 && rest >= 0.005 && <Text dimColor>{tr('Samen is dat het totaal hierboven.', 'Together that is the total above.')}</Text>}
+              {pv && pvVerschil > 0 && rest >= 0.005 && (
+                <Text dimColor>
+                  {tr(
+                    'Samen is dat het totaal hierboven. In de rest zit wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk, valt niet te zeggen.',
+                    'Together that is the total above. The rest holds what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
+                  )}
+                </Text>
+              )}
             </Box>
             <Box marginTop={1} gap={3} flexWrap="wrap">
               {pv && pvVerschil > 0 && pvWeek !== null && pvVandaag !== null
                 ? [
-                    cijfer('b-week', tr('Totaal laatste 7 dagen', 'Total last 7 days'), totaalDelen(pvWeek, sb.week)),
-                    cijfer('b-vandaag', tr('Totaal vandaag', 'Total today'), totaalDelen(pvVandaag, sb.vandaag)),
+                    cijfer('b-week', tr('Totaal bespaard, laatste 7 dagen', 'Total saved, last 7 days'), totaalDelen(pvWeek, sb.week)),
+                    cijfer('b-vandaag', tr('Totaal bespaard vandaag', 'Total saved today'), totaalDelen(pvVandaag, sb.vandaag)),
                   ]
                 : [
-                    cijfer('b-week', tr('Laatste 7 dagen', 'Last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling))),
-                    cijfer('b-vandaag', tr('Vandaag', 'Today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling))),
+                    cijfer('b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling))),
+                    cijfer('b-vandaag', tr('Bespaard vandaag', 'Saved today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling))),
                   ]}
-              {pv && cijfer('b-perverzoek', tr('Per verzoek', 'Per request'), [pv.kop, pv.van], 'success')}
+              {pv && cijfer('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), [pv.kop, pv.van], 'success')}
             </Box>
           </Box>,
           <Box flexDirection="column">
@@ -3085,23 +3093,23 @@ export const register: Register = on => {
             )}
             <Text dimColor>
               {tr(
-                'Geteld: tokensaver-techniek is wat tokensaver zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden). Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
-                "Counted: tokensaver's technique is what tokensaver itself demonstrably left out (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm). Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
+                'Live geteld: tokensaver-techniek is wat tokensaver bij elk verzoek zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden). Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
+                "Counted live: tokensaver's technique is what tokensaver itself demonstrably left out with each request (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm). Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
               )}
             </Text>
             {vensterExtra >= 0.005 && (
               <Text dimColor>
                 {tr(
-                  `Eerder samengevat, achteraf berekend: tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live. Telt niet voor de 5%.`,
-                  `Compacted earlier, calculated afterwards: tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique. Does not count for the 5%.`,
+                  `Eerder samenvatten, achteraf berekend: tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live. Telt niet voor de 5%.`,
+                  `Compacting earlier, calculated afterwards: tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique. Does not count for the 5%.`,
                 )}
               </Text>
             )}
             <Text dimColor>
               {isOmgerekend
                 ? tr(
-                    'API-waarde: wat het via de API had gekost. "Gelijk aan N% van een weeklimiet": zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
-                    'API value: what it would have cost through the API. "Equal to N% of a weekly limit": that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
+                    'API-waarde: wat het via de API had gekost. "Evenveel als N% van je weeklimiet": zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
+                    'API value: what it would have cost through the API. "Worth N% of your weekly limit": that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
                   )
                 : tr('API-waarde: wat het via de API had gekost.', 'API value: what it would have cost through the API.')}
             </Text>
@@ -3116,8 +3124,8 @@ export const register: Register = on => {
             {pvTekst && (
               <Text dimColor>
                 {tr(
-                  `Per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Rest: het deel van dat verschil dat niet aan één oorzaak toe te wijzen is. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen bewijs, en de 5% gaat er niet over.`,
-                  `Per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Rest: the part of that difference that is not down to one cause. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself. A comparison, not proof, and the 5% is not about it.`,
+                  `Kosten per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Rest van het verschil: wat overblijft na de live getelde en achteraf berekende delen. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen gecontroleerde test: het werk verschilt tussen de twee periodes, en een taak kan meer of minder verzoeken kosten dan vroeger, dus per taak kan het verschil anders uitvallen. De 5% gaat er niet over.`,
+                  `Cost per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Rest of the difference: what is left after the parts counted live and calculated afterwards. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself. A comparison, not a controlled test: the work differs between the two periods, and a task can take more or fewer requests than before, so per task the difference can come out otherwise. The 5% is not about it.`,
                 )}
               </Text>
             )}

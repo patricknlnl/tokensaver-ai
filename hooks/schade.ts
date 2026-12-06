@@ -2,6 +2,7 @@
 // what was left out after all (LeanMap/schade.json, per day), and what each part came to in dollars over a week (the day book).
 // A part that costs more than it brings for a whole week, or that is undone more often than not, switches itself off and says so.
 import type { SpaarBoek } from './spaar'
+import { dollar } from './geld'
 import { t } from './taal'
 
 export type SchadePost = { n: number; terug: number }
@@ -113,10 +114,10 @@ const pct = (terug: number, n: number) => (n > 0 ? Math.round((100 * terug) / n)
 export const uitTekst = (onderdeel: string, x: { reden: 'geld' | 'omzeild'; usd: number; n: number; terug: number }) =>
   t(
     `${NAAM[onderdeel] ?? onderdeel} is vanzelf uitgezet: ${
-      x.reden === 'geld' ? `het kostte in 7 dagen $${(-x.usd).toFixed(2)} meer dan het opleverde` : `de AI keek ${x.terug} van de ${x.n} keer (${pct(x.terug, x.n)}%) toch in wat was weggelaten`
+      x.reden === 'geld' ? `het kostte in 7 dagen ${dollar(-x.usd)} meer dan het opleverde` : `de AI keek ${x.terug} van de ${x.n} keer (${pct(x.terug, x.n)}%) toch in wat was weggelaten`
     }.`,
     `${NAAM_EN[onderdeel] ?? onderdeel} switched itself off: ${
-      x.reden === 'geld' ? `in 7 days it cost $${(-x.usd).toFixed(2)} more than it saved` : `${x.terug} of ${x.n} times (${pct(x.terug, x.n)}%) the AI looked into what was left out after all`
+      x.reden === 'geld' ? `in 7 days it cost ${dollar(-x.usd)} more than it saved` : `${x.terug} of ${x.n} times (${pct(x.terug, x.n)}%) the AI looked into what was left out after all`
     }.`,
   )
 /** One line for the settings page; '' while nothing has been counted. */

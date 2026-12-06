@@ -1,5 +1,6 @@
 // The look-back report: what the saver would have saved in the person's own chats of the last days, calculated by hooks/terugkijk.mjs
 // from the logs Claude Code keeps (LeanMap/terugkijk.json). A calculation, never a measurement: what the AI would have done otherwise is not known.
+import { dollar } from './geld'
 import { t as tt } from './taal'
 
 export type Terugkijk = { v: 1; gemaakt: string; van: string; tot: string; dagen: number; chats: number; kort: { n: number; tokens: number; usd: number }; warm: { n: number; verloren: number; usd: number }; model: { n: number; usd: number }; alIngekort: number }
@@ -15,7 +16,7 @@ export const leesTerugkijk = (tekst: string): Terugkijk | null => {
   return null
 }
 const dag = (s: string) => s.replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$2-$1')
-const usd = (n: number) => (n < 0 ? `-$${(-n).toFixed(2)}` : `$${n.toFixed(2)}`)
+const usd = (n: number) => dollar(n)
 /** What the saver itself would have left out: the two parts that are counted as its own saving once it runs. */
 export const terugEigen = (t: Terugkijk) => t.kort.usd + t.warm.usd
 export const terugKop = (t: Terugkijk) =>

@@ -1,6 +1,6 @@
 // The settings page: what was really used per day (counted by the plugin itself, from each answered request),
 // what each setting would have saved on that use (calculated, never measured), and the question put to a model for advice.
-import { prijs } from './geld'
+import { dollar, prijs } from './geld'
 import type { Verbruik } from './geld'
 import { t } from './taal'
 
@@ -152,7 +152,7 @@ export const SCHEMA = {
   required: ['hulpmodel', 'hulpdenken', 'uitleg'],
   additionalProperties: false,
 } as const
-const geld = (n: number) => `$${n.toFixed(2)}`
+const geld = (n: number) => dollar(n)
 export const vraag = (x: Beeld, nu: Keuze) =>
   [
     t(
@@ -223,6 +223,13 @@ export const leesAdvies = (tekst: string): Advies | null => {
   }
 }
 /** The list prices the amounts are made with, for the models used: dollars per million tokens. */
+/** A price per million tokens: whole dollars bare, else two decimals or three where the price has them; the decimal sign of the chosen language. */
+const perM = (n: number) => {
+  const k = +n.toFixed(3)
+  const s = Number.isInteger(k) ? String(k) : k.toFixed(Math.max(2, (String(k).split('.')[1] ?? '').length))
+
+  return `$${t(s.replace('.', ','), s)}`
+}
 export const prijsRegels = (modellen: readonly string[]) =>
   [...modellen]
     .sort()
@@ -230,7 +237,7 @@ export const prijsRegels = (modellen: readonly string[]) =>
       const p = prijs(m, 0)
 
       return p
-        ? t(`${m.replace('claude-', '')}: invoer $${p[0]}, cache schrijven $${+(p[0] * 1.25).toFixed(3)}, cache lezen $${p[1]}, uitvoer $${p[2]}`, `${m.replace('claude-', '')}: input $${p[0]}, cache write $${+(p[0] * 1.25).toFixed(3)}, cache read $${p[1]}, output $${p[2]}`)
+        ? t(`${m.replace('claude-', '')}: invoer ${perM(p[0])}, cache schrijven ${perM(p[0] * 1.25)}, cache lezen ${perM(p[1])}, uitvoer ${perM(p[2])}`, `${m.replace('claude-', '')}: input ${perM(p[0])}, cache write ${perM(p[0] * 1.25)}, cache read ${perM(p[1])}, output ${perM(p[2])}`)
         : t(`${m.replace('claude-', '')}: geen prijs bekend`, `${m.replace('claude-', '')}: no price known`)
     })
 export const bronTekst = (bron: Bron, plan: string) =>

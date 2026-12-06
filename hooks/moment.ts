@@ -1,11 +1,12 @@
 // The saving shown at the moment itself: one line after a pause the cache was kept warm through, and one sentence per week.
+import { dollar } from './geld'
 import { aboWaarde } from './spaar'
 import type { Abo, Tijdvak } from './spaar'
 import type { SchadePost } from './schade'
 import type { Beeld } from './instel'
 import { t } from './taal'
 
-const usd = (n: number) => `$${n.toFixed(2)}`
+const usd = (n: number) => dollar(n)
 /** After a pause that was kept warm: what it saved, with what the reads cost taken off. */
 export const warmZin = (gered: number, kost: number, ms: number) =>
   t(

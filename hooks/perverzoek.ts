@@ -2,7 +2,7 @@
 // information: the kind of work can differ between the periods, so it is never added to the savings and never counts for the share
 // taken off the credit (that is only what the saver itself left out, tegoed.ts). The same goes for compacting earlier looked back on.
 
-import { prijs } from './geld'
+import { dollar, prijs } from './geld'
 import { t } from './taal'
 
 /** Per kind of token: fresh input, cache writes, cache reads, output. */
@@ -60,7 +60,7 @@ export const leesPerVerzoek = (tekst: string): PerVerzoek | null => {
     return null
   }
 }
-const bedrag = (n: number) => `$${n.toFixed(3).replace('.', ',')}`
+const bedrag = (n: number) => dollar(n, 3)
 /** The two parts for the overview ('42% goedkoper', '$0,118 → $0,068'), or null when there is nothing fair to compare yet. */
 export const perVerzoekDelen = (p: PerVerzoek | null): { kop: string; van: string } | null => {
   if (!p || p.voor.verzoeken < MIN_VERZOEKEN || p.na.verzoeken < MIN_VERZOEKEN) return null

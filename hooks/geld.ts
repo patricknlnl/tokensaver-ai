@@ -1,4 +1,6 @@
 // What the saved tokens are worth in dollars, per answered request, so the amount can be checked afterwards.
+import { taal } from './taal'
+
 // Official price list platform.claude.com/docs/en/about-claude/pricing (1 Dec 2026), dollars per million tokens: input, cache read, output.
 const PRIJS: Record<string, readonly [number, number, number]> = {
   'claude-fable-5-2': [8, 0.2, 40],
@@ -139,4 +141,10 @@ export const modelWinst = (g: Geld, gevraagd: string, u: Verbruik): Geld => {
   return { ...g, usd: g.usd + duur - echt, modelUsd: (g.modelUsd ?? 0) + duur - echt, modelVerzoeken: (g.modelVerzoeken ?? 0) + 1 }
 }
 
-export const dollar = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2).replace('.', ',')}`
+/** An amount in dollars as the chosen language writes it: '$1,234.50' in English, '$1.234,50' in Dutch; a minus before the sign. */
+export const dollar = (n: number, cijfers = 2) => {
+  const isEn = taal() === 'en'
+  const [heel = '0', deel = ''] = Math.abs(n).toFixed(cijfers).split('.')
+
+  return `${n < 0 ? '-' : ''}$${heel.replace(/\B(?=(\d{3})+$)/g, isEn ? ',' : '.')}${deel ? `${isEn ? '.' : ','}${deel}` : ''}`
+}
