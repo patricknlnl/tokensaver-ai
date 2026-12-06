@@ -2375,7 +2375,15 @@ export const register: Register = on => {
             <Text size="title" weight="bold" bold color="success">
               {delen(plus(sb.totaal.eigen, sb.totaal.instelling))[0]}
             </Text>
-            <Text dimColor>{[tr('in totaal', 'in total'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
+            <Text dimColor>{[tr('aantoonbaar door tokensaver en je instellingen', 'demonstrably by tokensaver and your settings'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
+            {pv && pvVerschil > 0 && (
+              <Text color="success" bold>
+                {tr(
+                  `Vergeleken met vóór de plugin: ${dollar(pvVerschil)} API-waarde minder (${pv.kop} per verzoek)`,
+                  `Compared with before the plugin: ${dollar(pvVerschil)} API value less (${pv.kop} per request)`,
+                )}
+              </Text>
+            )}
             <Box marginTop={1} flexDirection="column">
               {[['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), sb.totaal.eigen], ['b-instelling', tr('Door je instellingen', 'By your settings'), sb.totaal.instelling]].map(([k, l, v]) => (
                 <Box key={k as string}>
