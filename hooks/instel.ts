@@ -155,34 +155,61 @@ export const SCHEMA = {
 const geld = (n: number) => `$${n.toFixed(2)}`
 export const vraag = (x: Beeld, nu: Keuze) =>
   [
-    'Je kiest twee instellingen van een plugin die het tokenverbruik van Claude Code verlaagt. Kies wat het meeste bespaart zonder merkbaar slechter werk. Wees voorzichtig: wat niet gemeten is, telt als risico.',
+    t(
+      'Je kiest twee instellingen van een plugin die het tokenverbruik van Claude Code verlaagt. Kies wat het meeste bespaart zonder merkbaar slechter werk. Wees voorzichtig: wat niet gemeten is, telt als risico.',
+      'You choose two settings of a plugin that lowers the token use of Claude Code. Choose what saves the most without noticeably worse work. Be careful: what has not been measured counts as a risk.',
+    ),
     '',
-    `Verbruik van de laatste ${x.dagen} dagen (geteld door de plugin, API-prijzen): totaal ${geld(x.usd)}; hoofdchat ${geld(x.hoofdUsd)}; hulpagents ${geld(x.hulpUsd)}, waarvan uitvoer (denkwerk en antwoorden) ${geld(x.hulpUitUsd)}.`,
-    `Hulpagents per model: ${
+    t(
+      `Verbruik van de laatste ${x.dagen} dagen (geteld door de plugin, API-prijzen): totaal ${geld(x.usd)}; hoofdchat ${geld(x.hoofdUsd)}; hulpagents ${geld(x.hulpUsd)}, waarvan uitvoer (denkwerk en antwoorden) ${geld(x.hulpUitUsd)}.`,
+      `Use over the last ${x.dagen} days (counted by the plugin, API prices): total ${geld(x.usd)}; main chat ${geld(x.hoofdUsd)}; subagents ${geld(x.hulpUsd)}, of which output (thinking and answers) ${geld(x.hulpUitUsd)}.`,
+    ),
+    `${t('Hulpagents per model', 'Subagents per model')}: ${
       Object.entries(x.hulpModel)
         .sort((a, b) => b[1] - a[1])
         .map(([m, u]) => `${m} ${geld(u)}`)
-        .join(', ') || 'geen'
+        .join(', ') || t('geen', 'none')
     }.`,
     '',
     x.aboUsd > x.apiUsd
-      ? 'Betaling: abonnement. Dollars zijn hier de waarde tegen API-prijzen; de winst is later tegen de limiet aanlopen, geen lagere rekening.'
+      ? t(
+          'Betaling: abonnement. Dollars zijn hier de waarde tegen API-prijzen; de winst is later tegen de limiet aanlopen, geen lagere rekening.',
+          'Payment: subscription. Dollars here are the value at API prices; the gain is reaching the limit later, not a lower bill.',
+        )
       : x.apiUsd > 0
-        ? 'Betaling: per token (API). Dollars zijn een schatting van de rekening.'
+        ? t('Betaling: per token (API). Dollars zijn een schatting van de rekening.', 'Payment: per token (API). Dollars are an estimate of the bill.')
         : '',
     '',
-    'Instelling 1, hulpmodel: het duurste model waarop een hulpagent mag draaien. "" = geen grens, "opus" of "sonnet".',
-    `- "sonnet" had in deze dagen ${geld(x.alsSonnet)} gescheeld, "opus" ${geld(x.alsOpus)} (berekend uit de prijslijst).`,
-    '- De kwaliteit van hulpagents op een goedkoper model is NIET gemeten. Hulpagents doen vooral zoek-, lees- en uitvoerwerk; zwaar ontwerpwerk kan slechter worden.',
-    'Instelling 2, hulpdenken: het hoogste denkniveau van een hulpagent. "" = geen grens, "medium" of "low".',
-    `- "low" gaf in een proef met korte taken 37% minder uitvoer dan niveau hoog, met dezelfde antwoorden. Van de uitvoer liep ${geld(x.hulpUitHoog)} op hoog of hoger: daarop is dat ${geld(x.alsLaag)}. Van ${geld(x.hulpUitOnbekend)} is het niveau niet bekend; daar is niets voor gerekend. Zwaar werk is niet getest. "medium" is niet gemeten en bespaart minder.`,
-    '- Alle bedragen gaan uit van evenveel tokens als nu; een ander model of niveau kan meer of minder stappen nodig hebben.',
+    t(
+      'Instelling 1, hulpmodel: het duurste model waarop een hulpagent mag draaien. "" = geen grens, "opus" of "sonnet".',
+      'Setting 1, subagent model (JSON key hulpmodel): the most expensive model a subagent may run on. "" = no limit, "opus" or "sonnet".',
+    ),
+    t(
+      `- "sonnet" had in deze dagen ${geld(x.alsSonnet)} gescheeld, "opus" ${geld(x.alsOpus)} (berekend uit de prijslijst).`,
+      `- "sonnet" would have saved ${geld(x.alsSonnet)} over these days, "opus" ${geld(x.alsOpus)} (calculated from the price list).`,
+    ),
+    t(
+      '- De kwaliteit van hulpagents op een goedkoper model is NIET gemeten. Hulpagents doen vooral zoek-, lees- en uitvoerwerk; zwaar ontwerpwerk kan slechter worden.',
+      '- The quality of subagents on a cheaper model has NOT been measured. Subagents mostly search, read and carry out; heavy design work may get worse.',
+    ),
+    t(
+      'Instelling 2, hulpdenken: het hoogste denkniveau van een hulpagent. "" = geen grens, "medium" of "low".',
+      'Setting 2, subagent thinking (JSON key hulpdenken): the highest thinking level of a subagent. "" = no limit, "medium" or "low".',
+    ),
+    t(
+      `- "low" gaf in een proef met korte taken 37% minder uitvoer dan niveau hoog, met dezelfde antwoorden. Van de uitvoer liep ${geld(x.hulpUitHoog)} op hoog of hoger: daarop is dat ${geld(x.alsLaag)}. Van ${geld(x.hulpUitOnbekend)} is het niveau niet bekend; daar is niets voor gerekend. Zwaar werk is niet getest. "medium" is niet gemeten en bespaart minder.`,
+      `- In a trial with short tasks, "low" gave 37% less output than level high, with the same answers. Of the output, ${geld(x.hulpUitHoog)} ran on high or above: on that, this is ${geld(x.alsLaag)}. For ${geld(x.hulpUitOnbekend)} the level is not known; nothing is counted for it. Heavy work has not been tested. "medium" has not been measured and saves less.`,
+    ),
+    t(
+      '- Alle bedragen gaan uit van evenveel tokens als nu; een ander model of niveau kan meer of minder stappen nodig hebben.',
+      '- All amounts assume as many tokens as now; another model or level may need more or fewer steps.',
+    ),
     '',
-    `Nu ingesteld: hulpmodel "${nu.hulpmodel}", hulpdenken "${nu.hulpdenken}".`,
-    x.dagen < 2 || x.usd < 5 ? 'Er zijn nog weinig cijfers: verander dan niets of kies alleen wat gemeten is.' : '',
+    t(`Nu ingesteld: hulpmodel "${nu.hulpmodel}", hulpdenken "${nu.hulpdenken}".`, `Set now: hulpmodel "${nu.hulpmodel}", hulpdenken "${nu.hulpdenken}".`),
+    x.dagen < 2 || x.usd < 5 ? t('Er zijn nog weinig cijfers: verander dan niets of kies alleen wat gemeten is.', 'There are few figures yet: then change nothing, or choose only what has been measured.') : '',
     t(
       'Antwoord met JSON: hulpmodel, hulpdenken en uitleg (hoogstens drie korte zinnen in gewoon Nederlands, met het bedrag dat je verwacht en wat het risico is).',
-      'Antwoord met JSON: hulpmodel, hulpdenken en uitleg (hoogstens drie korte zinnen in gewoon Engels (plain English), met het bedrag dat je verwacht en wat het risico is).',
+      'Answer with JSON: hulpmodel, hulpdenken and uitleg. uitleg: at most three short sentences in plain English, with the amount you expect and what the risk is; call the settings "subagent model" and "subagent thinking", never by their JSON keys.',
     ),
   ].join('\n')
 export const leesAdvies = (tekst: string): Advies | null => {

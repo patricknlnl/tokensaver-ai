@@ -22,10 +22,21 @@ const start = () => { try {
   // Numbers only. Own costs (rule, skill list, skill text, tips) and reading after the map are taken off what is shown as saved.
   const naam = String(i.session_id || 'none').replace(/[^\w-]/g, '').slice(0, 40);
   const bij = (soort, f) => { for (const s of ['-' + naam, '']) try { const p = path.join(basis, 'LeanMap', soort + s + '.json'); let c = {}; try { c = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { } for (const k of ['n', 'inG', 'inZ']) if (!Number.isFinite(c[k])) c[k] = 0; if (f(c, !!s) === false) return; c.sinds ||= new Date().toISOString().slice(0, 10); fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 }); const q = p + '.' + process.pid; fs.writeFileSync(q, JSON.stringify(c)); try { fs.renameSync(q, p); } catch { try { fs.unlinkSync(q); } catch { } } } catch { } };
-  const kost = n => n > 0 && bij('vast', c => { c.n++; c.inG += n; });
-  const log = o => { try { const p = path.join(basis, 'LeanMap/log.jsonl'); fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 }); if (fs.existsSync(p) && fs.statSync(p).size > 2e6) fs.renameSync(p, p + '.old'); fs.appendFileSync(p, JSON.stringify({ t: new Date().toISOString(), s: naam.slice(0, 8), a: String(i.agent_id || '').slice(0, 8), ...o }) + '\n'); } catch { } };
+  // The plugin's log book (hooks/logboek.ts) keeps part 0 of each day and chat for this hook: what it gave the model, what that cost and what it did.
+  // Numbers and kinds only, like the rest of the log book; at most 512 kB a day and chat.
+  const logboek = o => { try { const n = Date.now(), dag = new Date(n - new Date(n).getTimezoneOffset() * 6e4).toISOString().slice(0, 10), m = path.join(basis, 'LeanMap/logboek'), p = path.join(m, `${dag}-${naam.slice(0, 8) || 'chat'}-0.jsonl`); fs.mkdirSync(m, { recursive: true, mode: 0o700 }); try { if (fs.statSync(p).size > 524288) return; } catch { } fs.appendFileSync(p, JSON.stringify({ t: new Date(n).toISOString(), d: i.agent_id ? String(i.agent_id).replace(/[^\w-]/g, '').slice(0, 24) || 'a' : 'h', ...o }) + '\n'); } catch { } };
+  const kost = (n, wat = 'anders') => { if (!(n > 0)) return; logboek({ k: 'kost', wat, tokens: n }); bij('vast', c => { c.n++; c.inG += n; }); };
+  const log = o => { logboek({ ...o, k: 'kaart', wat: o.k }); try { const p = path.join(basis, 'LeanMap/log.jsonl'); fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 }); if (fs.existsSync(p) && fs.statSync(p).size > 2e6) fs.renameSync(p, p + '.old'); fs.appendFileSync(p, JSON.stringify({ t: new Date().toISOString(), s: naam.slice(0, 8), a: String(i.agent_id || '').slice(0, 8), ...o }) + '\n'); } catch { } };
   const skills = () => { let n = 0; const s = path.join(path.dirname(fileURLToPath(import.meta.url)), '../skills'); for (const d of [s, path.join(process.env.CLAUDE_CONFIG_DIR || path.join(thuis, '.claude'), 'skills')]) for (const x of ['kaart', 'lean-browser']) try { n += /^description:(.*)$/m.exec(fs.readFileSync(path.join(d, x, 'SKILL.md'), 'utf8'))[1].length + 25; } catch { } return n; };
-  const zeg = o => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: ev, ...o } })); kost(tok((o.additionalContext || o.permissionDecisionReason || '').length + (ev === 'SessionStart' || ev === 'SubagentStart' ? skills() : 0))); };
+  // Which text it was goes in the log book with its length, never the text: the rule at the start of a chat or subagent (on, off, or with the map shut)
+  // and the skill list that comes with it, a refused whole chat, a tip.
+  const zeg = o => {
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: ev, ...o } }));
+    const begin = ev === 'SessionStart' || ev === 'SubagentStart', n = (o.additionalContext || o.permissionDecisionReason || '').length, sk = begin ? skills() : 0;
+    const wat = begin ? `regel-${ev === 'SessionStart' ? 'start' : 'hulp'}${uit ? '-uit' : kaartUit ? '-dicht' : ''}` : o.permissionDecision === 'deny' ? 'weiger-chat' : 'tip-chat';
+    logboek({ k: 'prompt', wat, tekens: n }); if (sk) logboek({ k: 'prompt', wat: 'skill-lijst', tekens: sk });
+    kost(tok(n + sk), wat);
+  };
   let uit = false; try { uit = fs.readFileSync(path.join(basis, 'LeanMap/off'), 'utf8').trim() === '1'; } catch { } // the switch in the chat
   let kaartUit = false; try { kaartUit = fs.readFileSync(path.join(basis, 'LeanMap/kaartuit'), 'utf8').trim() === '1'; } catch { } // only the map on a long file off (settings page); the rest stays on
   // What the licence and the credit open, as the plugin last wrote it (hooks/register.tsx). No file or a bad one: the technique stays shut.
@@ -33,7 +44,7 @@ const start = () => { try {
   const mag = f => open.includes(f);
   if (!mag('kaart')) kaartUit = true;
   if (ev === 'SessionStart') try { const d = path.join(basis, 'LeanMap/uit'); for (const n of fs.readdirSync(d)) { const f = path.join(d, n); if (/^[\w-]{1,40}\.txt$/.test(n) && Date.now() - fs.statSync(f).mtimeMs > 1728e5) fs.rmSync(f); } } catch { } // own kept outputs older than two days
-  if (ev === 'PreToolUse' && i.tool_name === 'Skill' && /^(?:[\w-]+:)?(?:kaart|lean-browser)$/.test(String((i.tool_input || {}).skill))) try { fs.writeFileSync(path.join(os.tmpdir(), 'kaart-skill-' + crypto.createHash('sha1').update(String(i.session_id) + '|' + String(i.agent_id || '') + '|' + i.tool_input.skill).digest('hex').slice(0, 16)), '', { flag: 'wx' }); /* a second load adds nothing */ kost(tok(fs.statSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../skills', String(i.tool_input.skill).replace(/^.*:/, ''), 'SKILL.md')).size)); } catch { }
+  if (ev === 'PreToolUse' && i.tool_name === 'Skill' && /^(?:[\w-]+:)?(?:kaart|lean-browser)$/.test(String((i.tool_input || {}).skill))) try { fs.writeFileSync(path.join(os.tmpdir(), 'kaart-skill-' + crypto.createHash('sha1').update(String(i.session_id) + '|' + String(i.agent_id || '') + '|' + i.tool_input.skill).digest('hex').slice(0, 16)), '', { flag: 'wx' }); /* a second load adds nothing */ kost(tok(fs.statSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../skills', String(i.tool_input.skill).replace(/^.*:/, ''), 'SKILL.md')).size), 'skill-' + String(i.tool_input.skill).replace(/^.*:/, '')); } catch { }
   // The task as the person or the calling agent wrote it: only to choose passages, never kept or logged.
   const opdracht = () => { try {
     const tp = String(i.transcript_path || ''), id = String(i.agent_id || ''); if (!/\.jsonl$/.test(tp) || /^[\\/]{2}/.test(tp) || !/^[\w-]{0,64}$/.test(id)) return '';
@@ -78,7 +89,10 @@ const start = () => { try {
     let geteld = false; if (past) { const id = crypto.createHash('sha1').update(fs.realpathSync.native(f).toLowerCase()).digest('hex').slice(0, 12); bij('counter', (c, ch) => { if (ch) { const l = c.files && !Array.isArray(c.files) ? c.files : {}; if (Object.hasOwn(l, id)) return false; l[id] = voor; c.files = l; } c.n++; c.inG += na; c.inZ += voor; geteld = true; }); }
     fs.writeFileSync(m, JSON.stringify({ M: r.length, g: n, past: geteld, key, r: [[1, n]] }));
     leer(key, { deel: 1, voor, echt: na }); log({ k: 'deel', ext, voor, na, past, pas: pas.length, taak: taak.length, ms: Date.now() - t0 });
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: ev, updatedInput: { ...t, limit: n }, additionalContext: `tokensaver.ai: only lines 1-${n} of ${r.length} are shown above. Map of the whole file (L = lines):\n${k}${pas}\nRead the lines you need with offset and limit (several reads in one message), or search. Need everything? Read it again the same way.` } }));
+    // a file that ends in a line break has as many lines as breaks (split gives one empty piece more)
+    const ctx = `tokensaver.ai: only lines 1-${n} of ${r.length - (r[r.length - 1] === '' ? 1 : 0)} are shown above. Map of the whole file (L = lines):\n${k}${pas}\nRead the lines you need with offset and limit (several reads in one message), or search. Need everything? Read it again the same way.`;
+    logboek({ k: 'prompt', wat: 'kaart', tekens: ctx.length });
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: ev, updatedInput: { ...t, limit: n }, additionalContext: ctx } }));
     return true;
   };
   let besteedUit = ''; try { const b = fs.readFileSync(path.join(basis, 'LeanMap/uitbesteden'), 'utf8').trim(); besteedUit = !mag('uitbesteden') ? '' : b === 'opus' ? 'opus' : b === 'sonnet' || b === '1' ? 'sonnet' : ''; } catch { } // main chat hands bigger jobs to a subagent and checks them (settings page)
@@ -87,8 +101,8 @@ const start = () => { try {
   if (ev === 'PreToolUse' && i.tool_name === 'Read' && !uit && !kaartUit) try { if (rem()) return; } catch { }
   if (ev === 'PreToolUse' && i.tool_name === 'Read') try { // read after (or before) the map: that file saved less or nothing
     const t = i.tool_input || {}, f0 = path.resolve(typeof i.cwd === 'string' ? i.cwd : '.', t.file_path), f = fs.realpathSync.native(f0), z = fs.statSync(f).size, m = merk(f0), x = stand(m);
-    if (/[\\/]LeanMap[\\/]uit[\\/]/i.test(f)) kost(tok(Math.min(z, Number.isFinite(t.limit) ? t.limit * 100 : z, 51250)));
-    else if (/[\\/](?:kaart|lean-browser)[\\/]SKILL\.md$/i.test(f)) kost(tok(z));
+    if (/[\\/]LeanMap[\\/]uit[\\/]/i.test(f)) kost(tok(Math.min(z, Number.isFinite(t.limit) ? t.limit * 100 : z, 51250)), 'uit-lezen');
+    else if (/[\\/](?:kaart|lean-browser)[\\/]SKILL\.md$/i.test(f)) kost(tok(z), 'skill-lezen');
     else if (x) { // this agent got the map of this file: count the lines it reads now and had not been given yet. Lines read twice are not counted twice.
       const R = fs.readFileSync(f, 'utf8').split('\n'), a = Math.max(1, Number.isFinite(t.offset) ? t.offset : 1), b = Math.min(R.length, a + (Number.isFinite(t.limit) ? t.limit : 2000) - 1);
       let bytes = 0, nieuw = 0; for (let q = a; q <= b; q++) if (!x.r.some(y => q >= y[0] && q <= y[1])) { bytes += R[q - 1].length + 8; nieuw++; }

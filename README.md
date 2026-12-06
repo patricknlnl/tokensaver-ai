@@ -7,7 +7,7 @@ A plugin for Claude Code that cuts the tokens Claude spends on every request. Mo
 In Claude Code:
 
 ```
-/plugin marketplace add patricknlnl/tokensaver-ai
+/plugin marketplace add https://tokensaver.ai/marketplace.json
 /plugin install tokensaver-ai@tokensaver-ai
 ```
 

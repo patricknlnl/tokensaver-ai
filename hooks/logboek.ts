@@ -17,6 +17,25 @@ export const draadNaam = (agentId: string | undefined) => (agentId === undefined
 /** A kind as a log line may hold it: a tool's or a subagent type's name, a model, a setting; anything else becomes 'anders'. */
 export const soort = (x: unknown, max = 80) => (typeof x === 'string' && x.length > 0 && x.length <= max && /^[\w.:@/+-]+$/.test(x) ? x : 'anders')
 
+/** A label of the plugin's own (a reason, an action) as a log line may hold it: letters, digits and . > + -; the rest becomes _. */
+export const woord = (x: unknown, max = 40) => (typeof x === 'string' ? x.replace(/[^\w.>+-]+/g, '_').slice(0, max) : '') || 'anders'
+
+/** A line of LeanMap/beeld.jsonl as the log book may hold it: numbers, yes or no (1 or 0) and short kinds. Never the file's mark or a message. */
+export const schoon = (regel: Record<string, unknown>) => {
+  const o: Record<string, number | string> = {}
+  for (const [k, v] of Object.entries(regel)) {
+    if (['k', 't', 'chat', 'id', 'melding'].includes(k)) continue
+    if (typeof v === 'number' && Number.isFinite(v)) o[woord(k, 20)] = v
+    else if (typeof v === 'boolean') o[woord(k, 20)] = v ? 1 : 0
+    else if (typeof v === 'string') o[woord(k, 20)] = /^[\w.@+-]{0,30}$/.test(v) ? v : 'anders'
+  }
+
+  return o
+}
+
+/** A text the plugin gives the model (a rule, a tip, a refusal, a prompt of its own): which, for which loop, and how long. Never the text itself. */
+export const promptRegel = (agentId: string | undefined, wat: string, tekens: number) => ({ k: 'prompt', d: draadNaam(agentId), wat: woord(wat), tekens })
+
 export const logNaam = (dag: string, chat: string, deel: number) => `${dag}-${chat.replace(/[^\w-]/g, '').slice(0, 8) || 'chat'}-${deel}.jsonl`
 
 /** The part to write on: the highest of this day and chat that is there, else 1. */
