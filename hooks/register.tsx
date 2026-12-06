@@ -5,12 +5,12 @@ import type { Paneel, Stand } from '../types'
 import { DUW, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwerk'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
 import { alleenHoofd, DENK_MIN, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
-import { PRIJSDATUM, dollar, isGeld, kosten, leegGeld, modelWinst, samengevat, stap, trap, volNaam } from './geld'
+import { PRIJSDATUM, dollar, erbij, isGeld, kosten, leegGeld, modelWinst, samengevat, stap, trap, volNaam } from './geld'
 import type { Geld, Verbruik } from './geld'
 import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
 import type { Boek, Bron } from './instel'
-import { GESCHAT, GESCHAT_FABLE, GESCHAT_ZELF, MIN_PUNTEN, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, isAbo, isDeel, isSpaar, leegAbo, leegDeel, leegSpaar, perWeek, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
-import type { Abo, Deel, Herkomst, SpaarBoek } from './spaar'
+import { GESCHAT, GESCHAT_FABLE, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, isAbo, isDeel, isSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
+import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
 import { afschrijving, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesTegoed, leesWelkomUit, moetBijladen, saldo, schrijfAf, voegCode } from './tegoed'
 import { KOOP, VERSIE } from './adres'
@@ -215,9 +215,9 @@ const echt = async ($: EngineInterface): Promise<Echt | null> => {
 
   return e
 }
-/** The credit as it counts here: only codes with a good proof. */
 /** Below this much credit the person is told once and the overview shows the buy button. */
 const BIJNA_OP = 0.5
+/** The credit as it counts here: only codes with a good proof. */
 const leesTegoedHier = async ($: EngineInterface) => echtTegoed(await leesTegoedRuw($), (await echt($)) ?? { codes: [], licentie: null })
 // Only while something is paid and this plan has to pay: with everything free there is nothing to take off.
 const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
@@ -784,6 +784,18 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
     const modelVoor = kas.modelUsd ?? 0
     if (gevraagd) kas = modelWinst(kas, gevraagd, u)
     vuil = true
+    // the shorter tool list goes along with every request of this loop (calculated from the descriptions; schemas not counted)
+    const l = lijsten.get(draad)
+    let lijst: { usd: number; tokens: number } | null = null
+    if (l) {
+      const isLijstNu = (draad !== '' && !l.isVork) || (await leesLui($)).klaar
+      const tokens = Math.round(lijstTekens(l, maat, onsLui, motorLui, korter, isLijstNu) / START_TEKENS)
+      const usd = lijstStap(tokens, u, draad) - (isLijstNu ? l.rondes * rondeKost(u) : 0)
+      l.rondes = 0
+      kas = erbij(kas, usd)
+      lijst = { usd, tokens: Math.max(0, tokens - l.geboekt) }
+      l.geboekt = Math.max(l.geboekt, tokens)
+    }
     try {
       const bron = await spaarBron($)
       const dag = await vandaag($)
@@ -802,6 +814,7 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
       if (duur !== null && echt !== null && duur > echt) spaar = boekSpaar(spaar, dag, GESCHAT_ZELF, bron, duur - echt, 0)
       // a subagent off Fable while the main chat runs on Fable: what its tokens had cost on Fable left the Fable budget (calculated)
       if (draad !== '' && /fable/.test(hoofdModelNu) && !/fable/.test(u.model)) spaar = boekSpaar(spaar, dag, GESCHAT_FABLE, bron, kosten('claude-fable-5-2', u) ?? 0, 0)
+      if (lijst) spaar = boekSpaar(spaar, dag, 'start', bron, lijst.usd, lijst.tokens)
       spaarVuil = true
     } catch {
       // the day book never stands in the way of the cash book
@@ -836,8 +849,47 @@ const bewaarKas = ($: EngineInterface) => {
   return rij
 }
 
-// What is shorter at the start counts once per chat or subagent; text costs fewer tokens per letter there than output does.
+// What is shorter at the start counts once per chat or subagent (and again after a summary); text costs fewer tokens per letter there than output does.
 const gemeten = new Set<string>()
+// The tool list each loop holds, and what it is without the saver: each tool's description as the engine wrote it (`maat`), the tools the engine
+// itself puts behind ToolSearch (`motorLui`), those only the saver puts there (`onsLui`), and how much shorter the saver made a description (`korter`).
+const maat = new Map<string, number>()
+const motorLui = new Set<string>()
+const onsLui = new Set<string>()
+const korter = new Map<string, number>()
+const lijsten = new Map<string, Lijst>() // loop ('' the main chat) -> its list
+const lijstVan = (draad: string, isVork: boolean) => {
+  let l = lijsten.get(draad)
+  if (l) return l
+  l = leegLijst(isVork)
+  lijsten.set(draad, l)
+  // a long chat starts many subagents: the oldest finished ones go, never the main chat
+  if (lijsten.size > 300)
+    for (const k of lijsten.keys())
+      if (k !== '') {
+        lijsten.delete(k)
+        break
+      }
+
+  return l
+}
+// A ToolSearch call loaded these tools into this loop: from then on they are there in full. One that loaded only tools the saver alone had put
+// behind ToolSearch made an extra request, charged at the loop's next one.
+const merkGeladen = (draad: string, gevonden: readonly unknown[]) => {
+  const l = lijsten.get(draad)
+  if (!l) return
+  let isNieuw = false
+  let isMotor = false
+  for (const x of gevonden) {
+    if (typeof x !== 'string') continue
+    if (motorLui.has(x)) isMotor = true
+    else if (onsLui.has(x) && !l.geladen.has(x)) {
+      l.geladen.add(x)
+      isNieuw = true
+    }
+  }
+  if (isNieuw && !isMotor) l.rondes++
+}
 const eenmaal = async ($: EngineInterface, wat: string, voor: number, na: number) => {
   if (voor <= na || gemeten.has(wat)) return
   gemeten.add(wat)
@@ -1089,15 +1141,36 @@ export const register: Register = on => {
   uitNu = undefined
   openCache = null
   openGeschreven = ''
+  gemeten.clear()
+  maat.clear()
+  motorLui.clear()
+  onsLui.clear()
+  korter.clear()
+  lijsten.clear()
   // Rarely used tools wait behind ToolSearch: still there, but not sent along with every request.
   on('tool.describe', async ($, e, next) => {
     const d = await next(e)
-    if (await uitVoor($, 'begin')) return d
-    if (isLui(e.tool) && d.isDeferred === undefined) return opnieuw ? { ...d, isDeferred: true, breakPromptCache: true } : { ...d, isDeferred: true }
+    // what the list would hold without the saver, kept for the count of each request (reken)
+    maat.set(e.tool, Math.max(maat.get(e.tool) ?? 0, d.description.length))
+    if (d.isDeferred === true) {
+      motorLui.add(e.tool)
+      onsLui.delete(e.tool)
+    }
+    if (await uitVoor($, 'begin')) {
+      onsLui.delete(e.tool)
+      korter.delete(e.tool)
+
+      return d
+    }
+    if (isLui(e.tool) && d.isDeferred === undefined) {
+      if (!motorLui.has(e.tool)) onsLui.add(e.tool)
+
+      return opnieuw ? { ...d, isDeferred: true, breakPromptCache: true } : { ...d, isDeferred: true }
+    }
     if (e.tool !== 'PowerShell') return d
     const k = kortPowerShell(d.description)
-    await eenmaal($, 'PowerShell', d.description.length, k.length)
     const staart = (await leesLui($).catch(() => ({ d: false }))).d ? DENK_STAART : ''
+    korter.set(e.tool, d.description.length - (k + staart).length)
 
     return denkBreek ? { ...d, description: k + staart, breakPromptCache: true } : { ...d, description: k + staart }
   }).catch(($, e, next) => next(e))
@@ -1117,6 +1190,9 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.trigger === 'precompute' || r.skip !== undefined) return r
     uitGezien.delete(e.agentId ?? '') // after compacting the earlier outputs are gone from the chat
+    // so are the tools a ToolSearch loaded; the engine's notes come again, shortened again, and count again
+    lijsten.get(e.agentId ?? '')?.geladen.clear()
+    for (const k of gemeten) if (k.split('|')[1] === (e.agentId ?? '')) gemeten.delete(k)
     if (kas) {
       kas = samengevat(kas, e.agentId ?? '')
       if (delen) for (const n of Object.keys(delen)) delen[n] = deelSamengevat(delen[n] as Deel, e.agentId ?? '')
@@ -1185,7 +1261,23 @@ export const register: Register = on => {
   // A subagent does not talk to the user: the tools for that stay with the main chat.
   on('tool.offer', async ($, e, next) => {
     const r = await next(e)
-    return r.isOffered && e.agentId && e.subagentType !== 'fork' && alleenHoofd(e.tool) && !(await uitVoor($, 'begin')) ? { isOffered: false } : r
+    const isWeg = r.isOffered && !!e.agentId && e.subagentType !== 'fork' && alleenHoofd(e.tool) && !(await uitVoor($, 'begin'))
+    // which tools this loop's list holds, for the count of each of its requests
+    if (e.for === 'list') {
+      const l = lijstVan(e.agentId ?? '', e.subagentType === 'fork')
+      if (isWeg) {
+        l.weg.add(e.tool)
+        l.aan.delete(e.tool)
+      } else if (r.isOffered) {
+        l.aan.add(e.tool)
+        l.weg.delete(e.tool)
+      } else {
+        l.aan.delete(e.tool)
+        l.weg.delete(e.tool)
+      }
+    }
+
+    return isWeg ? { isOffered: false } : r
   }).catch(($, e, next) => next(e))
 
   // Beta, off unless LeanMap/indexbeeld holds 1: the memory index (MEMORY.md) is not carried as text in every request.
@@ -1242,8 +1334,10 @@ export const register: Register = on => {
   on('tool.call', { tool: 'ToolSearch' }, async ($, e, next) => {
     const q = langeNamen(e.query)
     const ran = await next(q === e.query ? e : { ...e, query: q })
-    if (ran.deny !== undefined || ran.isError || !los.size) return ran
+    if (ran.deny !== undefined || ran.isError) return ran
     const gevonden = Array.isArray(ran.result?.matches) ? ran.result.matches : []
+    merkGeladen(e.agentId ?? '', gevonden)
+    if (!los.size) return ran
     const uit = await geef($, e.agentId ?? '', v => gevonden.some(x => typeof x === 'string' && x.startsWith(v)))
 
     return uit.length ? { ...ran, context: [...(ran.context ?? []), ...uit] } : ran
@@ -1814,9 +1908,15 @@ export const register: Register = on => {
       />
     )
     const nieuweVersie = versieTekst(dezeVersie, leesStand(await $.fs.read(await versiePad($)).catch(() => '')).nieuwste)
+    const usd = (n: number) => `$${n.toFixed(2)}`
     const tegoedHier = await leesTegoedHier($)
     const tegoedNu = saldo(tegoedHier)
     const welkomNu = tegoedNu > 0 ? tegoedHier.codes.find(isWelkom) : undefined
+    // the credit at the top of every tab wherever it is charged, so nobody has to look for it on the settings tab
+    const tegoedKop =
+      BETALEN_AAN && moetBetalen(lic, planVoor(bron, planNu))
+        ? tr(`tegoed $${tegoedNu.toFixed(2).replace('.', ',')}${welkomNu ? ' (welkomsttegoed)' : ''}`, `credit $${tegoedNu.toFixed(2)}${welkomNu ? ' (welcome credit)' : ''}`)
+        : ''
     // the technique shut for want of credit, or nearly so: at the top of the overview, with the button to buy
     const openNuHier = await openHier($).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
     const isDicht = BETALEN_AAN && lic.betaald.some(f => !openNuHier.has(f))
@@ -1835,7 +1935,6 @@ export const register: Register = on => {
     )
     const DEELNAAM: Record<string, string> =
       taalNu === 'en' ? { kaart: 'Map', kort: 'Shortening output', warm: 'Keeping cache warm', beeld: 'File as image' } : { kaart: 'Kaart', kort: 'Uitvoer inkorten', warm: 'Cache warmhouden', beeld: 'Bestand als afbeelding' }
-    const usd = (n: number) => `$${n.toFixed(2)}`
     const schrijf = async (naam: string, waarde: string) => {
       try {
         await $.fs.write(`${await map($)}/LeanMap/${naam}`, waarde)
@@ -1942,7 +2041,11 @@ export const register: Register = on => {
             <Text bold>tokensaver.ai</Text>
             <Text dimColor>{isUit ? tr('staat uit', 'is off') : tr('staat aan', 'is on')}</Text>
           </Box>
-          <Text dimColor>{dezeVersie ? tr(`versie ${dezeVersie}`, `version ${dezeVersie}`) : ''}</Text>
+          <Box gap={1}>
+            {tegoedKop && <Text>{tegoedKop}</Text>}
+            {tegoedKop && dezeVersie && <Text dimColor>·</Text>}
+            <Text dimColor>{dezeVersie ? tr(`versie ${dezeVersie}`, `version ${dezeVersie}`) : ''}</Text>
+          </Box>
         </Box>
         {nieuweVersie && (
           <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="warning" paddingX={1}>

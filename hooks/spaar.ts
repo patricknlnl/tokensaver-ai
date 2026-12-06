@@ -1,6 +1,6 @@
 // What was really saved, per day and per part of the saver, and what that is worth in the money the person actually pays:
 // per token on the API, a share of the subscription's price on a subscription.
-import { prijs } from './geld'
+import { isUur, prijs } from './geld'
 import type { Verbruik } from './geld'
 import type { Bron } from './instel'
 import { t } from './taal'
@@ -25,11 +25,61 @@ export const deelStap = (d: Deel, draad: string, u: Verbruik, nuIn: number, nuUi
   const deel: Deel = { vorigeIn: nuIn, vorigeUit: nuUit, open: { ...d.open, [draad]: stond + dIn } }
   const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
   if (!p) return { deel, usd: 0, tokens: 0 }
-  const uur = u.ephemeral_1h_input_tokens || u.ephemeral_5m_input_tokens ? (u.ephemeral_1h_input_tokens ?? 0) >= (u.ephemeral_5m_input_tokens ?? 0) : draad === ''
 
-  return { deel, usd: (dIn * p[0] * (uur ? 2 : 1.25) + stond * p[1] + dUit * p[2]) / 1e6, tokens: dIn + dUit }
+  return { deel, usd: (dIn * p[0] * (isUur(u, draad) ? 2 : 1.25) + stond * p[1] + dUit * p[2]) / 1e6, tokens: dIn + dUit }
 }
 export const deelSamengevat = (d: Deel, draad: string): Deel => ({ ...d, open: { ...d.open, [draad]: 0 } })
+
+/** Characters a token in the text a loop starts with (tool descriptions, the engine's notes): the figure the start counter has always used. */
+export const START_TEKENS = 2.05 / 0.73
+/** One loop's tool list as the saver changed it, from tool.offer 'list': the tools it hid there (`weg`), the tools offered (`aan`), and
+ * those of the saver's waiting tools that a ToolSearch loaded into this thread (`geladen`: there in full until a compaction).
+ * `rondes`: ToolSearch calls not charged yet that loaded only tools the saver alone had put behind ToolSearch, each an extra request.
+ * `geboekt`: the most tokens the list left out so far, booked once in the day book (its dollars are booked with every request). */
+export type Lijst = { weg: Set<string>; aan: Set<string>; geladen: Set<string>; isVork: boolean; rondes: number; geboekt: number }
+export const leegLijst = (isVork = false): Lijst => ({ weg: new Set(), aan: new Set(), geladen: new Set(), isVork, rondes: 0, geboekt: 0 })
+// A tool behind ToolSearch is one line in the list of waiting tools: its name and a line end.
+const regel = (tool: string) => tool.length + 1
+/** ToolSearch's own description when it was never described here: on the high side, so what it costs is not counted too low. */
+export const TOOLSEARCH_TEKENS = 3000
+/** How many characters shorter a loop's tool list is than it would be without the saver, in each request; below 0 when it is longer.
+ * Only descriptions are counted (a tool's schema is not known here), so what a hidden or waiting tool saves comes out low.
+ * `isLijstNu`: the saver's placement and descriptions hold in this loop: a subagent's own list, or the main chat's (and a fork's) once it is the short one. */
+export const lijstTekens = (l: Lijst, maat: ReadonlyMap<string, number>, ons: ReadonlySet<string>, motor: ReadonlySet<string>, korter: ReadonlyMap<string, number>, isLijstNu: boolean) => {
+  let n = 0
+  // hidden: its whole description, or only its line in the waiting list where the engine itself puts it behind ToolSearch
+  for (const t of l.weg) n += motor.has(t) ? regel(t) : (maat.get(t) ?? 0)
+  if (!isLijstNu) return n
+  for (const t of l.aan) {
+    if (ons.has(t) && !l.geladen.has(t)) n += Math.max(0, (maat.get(t) ?? 0) - regel(t))
+    n += korter.get(t) ?? 0
+  }
+  // ToolSearch is listed only while a tool waits behind it: its description counts where the saver alone makes the difference
+  const zonder = [...l.aan, ...l.weg].some(t => motor.has(t))
+  const met = [...l.aan].some(t => motor.has(t) || ons.has(t))
+  if (met && !zonder) n -= maat.get('ToolSearch') ?? TOOLSEARCH_TEKENS
+  if (zonder && !met) n += maat.get('ToolSearch') ?? 0
+
+  return n
+}
+/** What `tokens` left out of a loop's tool list are worth in one request. The list comes first in a request, so it was read from the cache
+ * whenever anything was; written when nothing was read; plain input in a request without the cache. */
+export const lijstStap = (tokens: number, u: Verbruik, draad: string) => {
+  const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
+  if (!p || tokens === 0) return 0
+  const per = u.cache_read_input_tokens > 0 ? p[1] : u.cache_creation_input_tokens > 0 ? p[0] * (isUur(u, draad) ? 2 : 1.25) : p[0]
+
+  return (tokens * per) / 1e6
+}
+/** Output of the extra request a ToolSearch call makes: on the high side, so its cost is not counted too low. */
+export const RONDE_UIT = 200
+/** One extra request at this point of a loop: its whole context read from the cache once more, and a short answer. */
+export const rondeKost = (u: Verbruik) => {
+  const ctx = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
+  const p = prijs(u.model, ctx)
+
+  return p ? (ctx * p[1] + RONDE_UIT * p[2]) / 1e6 : 0
+}
 
 /** Where each part keeps its counter, under the data folder; the chat's own file has `-<chat>` behind it. */
 export const TELLERS: readonly (readonly [string, string])[] = [

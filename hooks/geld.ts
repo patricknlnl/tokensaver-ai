@@ -42,6 +42,8 @@ export type Geld = {
   /** Dollars of `usd` that come from subagents running on a cheaper model than was asked, and over how many requests. */
   modelUsd?: number
   modelVerzoeken?: number
+  /** Dollars of `usd` that come from the shorter tool list of each loop (spaar.ts lijstStap); like `modelUsd`, not in the rows. */
+  lijstUsd?: number
 }
 export const leegGeld = (sinds: string, vorigeIn = 0, vorigeUit = 0): Geld => ({ v: 1, sinds, usd: 0, open: {}, vorigeIn, vorigeUit, onbekend: 0, model: {} })
 export const isGeld = (o: unknown): o is Geld => {
@@ -60,6 +62,10 @@ export type Verbruik = {
   ephemeral_1h_input_tokens?: number
 }
 
+// Whether a request wrote the cache for an hour: from the counts the API gives, else the main chat does and a subagent does not.
+export const isUur = (u: Verbruik, draad: string) =>
+  u.ephemeral_1h_input_tokens || u.ephemeral_5m_input_tokens ? (u.ephemeral_1h_input_tokens ?? 0) >= (u.ephemeral_5m_input_tokens ?? 0) : draad === ''
+
 // One answered request of one loop. `nuIn` and `nuUit` are this chat's counters now (without the saver minus with it).
 // What was saved since the previous request would have been written to the cache in this one; what was saved before
 // and is still left out would have been read from the cache again. A cold cache would have cost more: not counted.
@@ -67,7 +73,7 @@ export const stap = (g: Geld, draad: string, u: Verbruik, nuIn: number, nuUit: n
   const dIn = nuIn - g.vorigeIn
   const dUit = nuUit - g.vorigeUit
   const stond = g.open[draad] ?? 0
-  const uur = u.ephemeral_1h_input_tokens || u.ephemeral_5m_input_tokens ? (u.ephemeral_1h_input_tokens ?? 0) >= (u.ephemeral_5m_input_tokens ?? 0) : draad === ''
+  const uur = isUur(u, draad)
   const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
   const open = { ...g.open, [draad]: stond + dIn }
   if (!p) return { ...g, open, vorigeIn: nuIn, vorigeUit: nuUit, onbekend: g.onbekend + dIn }
@@ -80,6 +86,9 @@ export const stap = (g: Geld, draad: string, u: Verbruik, nuIn: number, nuUit: n
 
 // After a summary the loop's context is new: what was left out before is not read again.
 export const samengevat = (g: Geld, draad: string): Geld => ({ ...g, open: { ...g.open, [draad]: 0 } })
+
+// Dollars counted apart from the rows: what each loop's shorter tool list saved in one request (below 0 when it cost more).
+export const erbij = (g: Geld, usd: number): Geld => (Number.isFinite(usd) && usd !== 0 ? { ...g, usd: g.usd + usd, lijstUsd: (g.lijstUsd ?? 0) + usd } : g)
 
 // The same sum from the rows alone: what a check of the amount does.
 export const narekenen = (g: Geld): number =>
