@@ -6,6 +6,7 @@
 import { leesLicentie } from './licentie'
 import type { Licentie } from './licentie'
 import { AANDEEL, grondslag, spaarBeeld } from './spaar'
+import { t } from './taal'
 import type { Abo, SpaarBoek } from './spaar'
 
 /** One activated code: its id, the credit it gives (dollars), what was paid for it, the day it was made, and the server's signed
@@ -115,7 +116,7 @@ export const leesBijlaadUit = (stdout: string): { code: Code } | { fout: string;
     // below
   }
 
-  return { fout: 'Automatisch bijladen gaf geen antwoord.', uit: false }
+  return { fout: t('Automatisch bijladen gaf geen antwoord.', 'The automatic top-up gave no answer.'), uit: false }
 }
 /** The line `tegoed.mjs welkom` prints: the welcome code with its proof, or why not (`klaar`: asking again will not help). */
 export const leesWelkomUit = (stdout: string): { code: Code } | { fout: string; klaar: boolean } => {
@@ -127,7 +128,7 @@ export const leesWelkomUit = (stdout: string): { code: Code } | { fout: string; 
     // below
   }
 
-  return { fout: 'Het welkomsttegoed gaf geen antwoord.', klaar: false }
+  return { fout: t('Het welkomsttegoed gaf geen antwoord.', 'The welcome credit gave no answer.'), klaar: false }
 }
 /** A welcome credit (the server gives it once per computer and account): its id starts with w. */
 export const isWelkom = (c: { id: string }) => c.id.startsWith('w')
@@ -141,7 +142,11 @@ export const leesBijladenUit = (stdout: string): Bijladen | null => {
 }
 /** One line for the settings page. */
 export const bijladenTekst = (b: Bijladen | undefined) =>
-  !b ? 'uit; aanzetten doe je bij Tegoed kopen' : b.aan ? `aan: $${b.bedrag} erbij onder $${b.onder}, hoogstens $${b.maand} per maand` : `uit${b.fout ? `: ${b.fout}` : ''}`
+  !b
+    ? t('uit; aanzetten doe je bij Tegoed kopen', 'off; turn it on under Buy credit')
+    : b.aan
+      ? t(`aan: $${b.bedrag} erbij onder $${b.onder}, hoogstens $${b.maand} per maand`, `on: $${b.bedrag} added below $${b.onder}, at most $${b.maand} a month`)
+      : `${t('uit', 'off')}${b.fout ? `: ${b.fout}` : ''}`
 /** The line hooks/tegoed.mjs prints for a good code (check, or activeer with its proof); null for anything else. */
 export const leesCodeUit = (stdout: string): Code | null => {
   try {

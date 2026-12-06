@@ -12,7 +12,7 @@ import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_ZELF, MIN_PUNTEN, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, isAbo, isDeel, isSpaar, leegAbo, leegDeel, leegSpaar, perWeek, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
-import { afschrijving, bijladenTekst, dagenOver, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesTegoed, leesWelkomUit, moetBijladen, saldo, schrijfAf, voegCode } from './tegoed'
+import { afschrijving, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesTegoed, leesWelkomUit, moetBijladen, saldo, schrijfAf, voegCode } from './tegoed'
 import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
 import { staatAan, zetAan } from './bijwerk'
@@ -216,6 +216,8 @@ const echt = async ($: EngineInterface): Promise<Echt | null> => {
   return e
 }
 /** The credit as it counts here: only codes with a good proof. */
+/** Below this much credit the person is told once and the overview shows the buy button. */
+const BIJNA_OP = 0.5
 const leesTegoedHier = async ($: EngineInterface) => echtTegoed(await leesTegoedRuw($), (await echt($)) ?? { codes: [], licentie: null })
 // Only while something is paid and this plan has to pay: with everything free there is nothing to take off.
 const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
@@ -228,6 +230,9 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   // only what was taken off changes: the codes in the file stay as they are
   await $.fs.write(await tegoedPad($), JSON.stringify({ ...(await leesTegoedRuw($)), af: r.tegoed.af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
   openWeg()
+  const voor = saldo(t)
+  const na = saldo(r.tegoed)
+  if (!r.isOp && voor >= BIJNA_OP && na < BIJNA_OP && na > 0) $.ui.toast(tr(`tokensaver.ai: je tegoed is bijna op (nog $${na.toFixed(2).replace('.', ',')}). Tegoed kopen: ${KOOP}`, `tokensaver.ai: your credit is nearly used up ($${na.toFixed(2)} left). Buy credit: ${KOOP}`))
   if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${KOOP}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${KOOP}`))
 }
 /** The buy page in the browser; where that cannot open, its address on the clipboard. */
@@ -282,7 +287,7 @@ const bijlaadZoNodig = async ($: EngineInterface) => {
     // the ask is noted first: other chats wait, and a crash does not make it ask again at once
     await $.fs.write(pad, JSON.stringify({ ...ruw, bijladen: { ...ruw.bijladen, laatst: nu } }))
     const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'bijladen', pad], { timeoutMs: 60_000 }).catch(() => null)
-    const u = r ? leesBijlaadUit(r.stdout) : { fout: 'Automatisch bijladen kon niet starten.', uit: false }
+    const u = r ? leesBijlaadUit(r.stdout) : { fout: tr('Automatisch bijladen kon niet starten.', 'Automatic top-up could not start.'), uit: false }
     const nieuw = await leesTegoedRuw($)
     if ('code' in u) {
       const v = voegCode(nieuw, u.code)
@@ -1582,34 +1587,46 @@ export const register: Register = on => {
       const code = (e.args ?? '').trim().replace(/^tegoed\s*/i, '')
       try {
         const t = await leesTegoedHier($)
-        if (!code) return { text: `Tegoed: $${saldo(t).toFixed(2)}. Nieuw tegoed: /tokensaver tegoed <code>.` }
+        if (!code) return { text: tr(`Tegoed: $${saldo(t).toFixed(2)}. Nieuw tegoed: /tokensaver tegoed <code>.`, `Credit: $${saldo(t).toFixed(2)}. To add credit: /tokensaver tegoed <code>.`) }
         // a licence from the seller (tl1...): kept only when it is signed for this computer
         if (/^tl1\./.test(code)) {
           const was = await $.fs.read(await licentiePad($)).catch(() => '')
           await $.fs.write(await licentiePad($), JSON.stringify({ token: code }))
           openWeg()
-          if ((await echt($))?.licentie) return { text: 'Licentie geactiveerd.' }
+          if ((await echt($))?.licentie) return { text: tr('Licentie geactiveerd.', 'Licence activated.') }
           await $.fs.write(await licentiePad($), was)
           openWeg()
 
-          return { text: 'Deze licentie is niet geldig op deze computer.' }
+          return { text: tr('Deze licentie is niet geldig op deze computer.', 'This licence is not valid on this computer.') }
         }
         // the server binds the code to this computer and signs that; another computer is refused
         const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'activeer', code], { timeoutMs: 30_000 })
         const c = r.exitCode === 0 ? leesCodeUit(r.stdout) : null
-        if (!c?.bewijs) return { text: r.stderr.trim() || 'Deze code is niet geldig.' }
+        if (!c?.bewijs) return { text: r.stderr.trim() || tr('Deze code is niet geldig.', 'This code is not valid.') }
         const v = voegCode(await leesTegoedRuw($), c)
         // bought with automatic top-ups: the server handed out this computer's right to ask for them
         const bl = leesBijladenUit(r.stdout)
-        const auto = bl ? ` Automatisch bijladen staat aan: $${bl.bedrag} erbij zodra je tegoed onder $${bl.onder} komt, hoogstens $${bl.maand} per maand. Uitzetten kan in de instellingen.` : ''
+        const auto = bl
+          ? tr(
+              ` Automatisch bijladen staat aan: $${bl.bedrag} erbij zodra je tegoed onder $${bl.onder} komt, hoogstens $${bl.maand} per maand. Uitzetten kan in de instellingen.`,
+              ` Automatic top-up is on: $${bl.bedrag} is added when your credit drops below $${bl.onder}, at most $${bl.maand} a month. You can turn it off in the settings.`,
+            )
+          : ''
         if (bl) await $.fs.write(await tegoedPad($), JSON.stringify({ ...v.tegoed, bijladen: bl }))
-        if (!v.nieuw) return { text: `Deze code staat al op deze computer. Tegoed: $${saldo(t).toFixed(2)}.${auto}` }
+        if (!v.nieuw) return { text: tr(`Deze code staat al op deze computer. Tegoed: $${saldo(t).toFixed(2)}.${auto}`, `This code is already on this computer. Credit: $${saldo(t).toFixed(2)}.${auto}`) }
         if (!bl) await $.fs.write(await tegoedPad($), JSON.stringify(v.tegoed))
         openWeg()
 
-        return { text: `Tegoed toegevoegd: $${c.usd.toFixed(2)}${c.usd > c.betaald ? ` (betaald $${c.betaald.toFixed(2)}, de rest is korting)` : ''}. Totaal tegoed: $${saldo(await leesTegoedHier($)).toFixed(2)}.${auto}` }
+        const totaal = saldo(await leesTegoedHier($)).toFixed(2)
+
+        return {
+          text: tr(
+            `Tegoed toegevoegd: $${c.usd.toFixed(2)}${c.usd > c.betaald ? ` (betaald $${c.betaald.toFixed(2)}, de rest is korting)` : ''}. Totaal tegoed: $${totaal}.${auto}`,
+            `Credit added: $${c.usd.toFixed(2)}${c.usd > c.betaald ? ` (paid $${c.betaald.toFixed(2)}, the rest is a discount)` : ''}. Total credit: $${totaal}.${auto}`,
+          ),
+        }
       } catch {
-        return { text: 'Het tegoed toevoegen is niet gelukt.' }
+        return { text: tr('Het tegoed toevoegen is niet gelukt.', 'Adding the credit did not work.') }
       }
     }
     if (prijsMaand) {
@@ -1798,18 +1815,17 @@ export const register: Register = on => {
     const nieuweVersie = versieTekst(dezeVersie, leesStand(await $.fs.read(await versiePad($)).catch(() => '')).nieuwste)
     const tegoedHier = await leesTegoedHier($)
     const tegoedNu = saldo(tegoedHier)
-    const opNa = dagenOver(tegoedHier, dagNu)
     const welkomNu = tegoedNu > 0 ? tegoedHier.codes.find(isWelkom) : undefined
     // the technique shut for want of credit, or nearly so: at the top of the overview, with the button to buy
     const openNuHier = await openHier($).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
     const isDicht = BETALEN_AAN && lic.betaald.some(f => !openNuHier.has(f))
-    const isBijnaOp = BETALEN_AAN && !isDicht && tegoedNu > 0 && !!opNa && opNa <= 3 && moetBetalen(lic, planVoor(bron, planNu))
+    const isBijnaOp = BETALEN_AAN && !isDicht && tegoedNu > 0 && tegoedNu < BIJNA_OP && moetBetalen(lic, planVoor(bron, planNu))
     const tegoedLet = (isDicht || isBijnaOp) && (
       <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="warning" paddingX={1}>
         <Text color="warning">
           {isDicht
             ? tr('Tegoed op: de techniek staat uit. De gratis instellingen werken door.', 'Credit used up: the technique is off. The free settings keep working.')
-            : tr(`Tegoed bijna op: nog ~${opNa} ${opNa === 1 ? 'dag' : 'dagen'}.`, `Credit nearly used up: ~${opNa} ${opNa === 1 ? 'day' : 'days'} left.`)}
+            : tr(`Tegoed bijna op: nog ${usd(tegoedNu)}.`, `Credit nearly used up: ${usd(tegoedNu)} left.`)}
         </Text>
         <Box>
           <Button key="koop-let" variant="primary" label={tr('Tegoed kopen', 'Buy credit')} onPress={async () => koop($)} />
@@ -2042,7 +2058,7 @@ export const register: Register = on => {
                 rij('t-licentie', tr('Nu', 'Now'), BETALEN_AAN && lic.betaald.length === 0 ? tr('je licentie zet alles open; er wordt niets afgeschreven', 'your licence opens everything; nothing is charged') : `${licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu)}${tr('; er wordt niets afgeschreven', '; nothing is charged')}`)
               ) : (
                 <Box flexDirection="column">
-                  {rij('t-tegoed', tr('Tegoed', 'Credit'), tegoedNu > 0 ? `${usd(tegoedNu)}${opNa ? tr(` · op na ~${opNa} ${opNa === 1 ? 'dag' : 'dagen'}`, ` · used up in ~${opNa} ${opNa === 1 ? 'day' : 'days'}`) : ''}` : '$0.00')}
+                  {rij('t-tegoed', tr('Tegoed', 'Credit'), tegoedNu > 0 ? usd(tegoedNu) : '$0.00')}
                   {welkomNu && rij('t-welkom', tr('Welkomsttegoed', 'Welcome credit'), tr(`$${welkomNu.usd.toFixed(2).replace('.', ',')}: hiermee staan de betaalde onderdelen aan`, `$${welkomNu.usd.toFixed(2)}: this turns the paid parts on`))}
                   {rij('t-licentie', tr('Licentie', 'Licence'), licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu))}
                   {rij('t-af', tr('Afschrijving', 'Charge'), tr(`${Math.round(AANDEEL * 100)}% van de aantoonbare besparing`, `${Math.round(AANDEEL * 100)}% of the provable saving`))}

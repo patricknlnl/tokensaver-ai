@@ -21,6 +21,65 @@ export const PUBLIEK = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAItXFeUUDe0hqu4ZbHF+9Y6MUlk6Iq9GsHwPTsDdGEOk=
 -----END PUBLIC KEY-----
 `
+/**
+ * The language the person sees, by the rule of taal.ts: LeanMap/taal ("nl" or "en"), else Claude Code's `language` setting, else
+ * English. The server answers in Dutch; its known texts are put into English here (vertaal), anything else passes as it came.
+ */
+export const kiesTaal = ({ lokaal = process.platform === 'win32' ? process.env.LOCALAPPDATA || join(os.homedir(), 'AppData', 'Local') : process.platform === 'darwin' ? join(os.homedir(), 'Library', 'Application Support') : join(os.homedir(), '.local', 'share'), config = process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude') } = {}) => {
+  try {
+    const k = readFileSync(join(lokaal, 'LeanMap', 'taal'), 'utf8').trim().toLowerCase()
+    if (k === 'nl' || k === 'en') return k
+  } catch {
+    // no choice kept
+  }
+  try {
+    const l = JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))?.language
+    if (typeof l === 'string' && l.trim()) return /^(nl([-_].*)?|dutch|nederlands)$/i.test(l.trim()) ? 'nl' : 'en'
+  } catch {
+    // no settings or not JSON
+  }
+
+  return 'en'
+}
+let taal = null
+/** Sets the language (tests); without it the first text reads it with kiesTaal. */
+export const zetTaal = x => {
+  taal = x
+}
+const t = (nl, en) => ((taal ??= kiesTaal()) === 'en' ? en : nl)
+/** The server's texts (Dutch) and their English, as [pattern, English with $1.. for the parts kept]. */
+const SERVER_EN = [
+  [/^Automatisch bijladen is op deze computer niet bekend\. Koop opnieuw tegoed met automatisch bijladen aangevinkt\.$/, 'Automatic top-up is not known on this computer. Buy credit again with automatic top-up ticked.'],
+  [/^Automatisch bijladen is op deze computer niet bekend\.$/, 'Automatic top-up is not known on this computer.'],
+  [/^Automatisch bijladen lukte niet: je bank weigerde de betaling of vroeg om bevestiging\. Het staat nu uit; koop tegoed met de hand om het weer aan te zetten\.$/, 'The automatic top-up failed: your bank refused the payment or asked for confirmation. It is off now; buy credit by hand to turn it back on.'],
+  [/^Automatisch bijladen lukte nu niet\. Het wordt later opnieuw geprobeerd\.$/, 'The automatic top-up failed just now. It will be tried again later.'],
+  [/^Automatisch bijladen staat uit\.?$/, 'Automatic top-up is off.'],
+  [/^Er ging iets mis\. Probeer het zo nog eens\.$/, 'Something went wrong. Please try again shortly.'],
+  [/^Er is nu geen welkomsttegoed\.$/, 'There is no welcome credit right now.'],
+  [/^Er wordt al bijgeladen\.$/, 'A top-up is already under way.'],
+  [/^Het welkomsttegoed is op deze computer of dit account al gebruikt\.$/, 'The welcome credit has already been used on this computer or this account.'],
+  [/^Het welkomsttegoed van vandaag is op\. Probeer het morgen\.$/, "Today's welcome credits are gone. Please try tomorrow."],
+  [/^Je kaart werd geweigerd\. Koop tegoed met automatisch bijladen aangevinkt om het met je kaart weer aan te zetten\.$/, 'Your card was declined. Buy credit with automatic top-up ticked to turn it back on with your card.'],
+  [/^Onbekende computer\.$/, 'Unknown computer.'],
+  [/^Ongeldige code\. Kopieer hem in zijn geheel uit de mail, beginnend met ts1\.$/, 'Invalid code. Copy it whole from the e-mail, starting with ts1.'],
+  [/^Te veel pogingen\. Probeer het over een minuut weer\.$/, 'Too many attempts. Please try again in a minute.'],
+  [/^Vandaag is er vanaf dit adres al een welkomsttegoed gegeven\. Probeer het morgen\.$/, 'A welcome credit was already given from this address today. Please try tomorrow.'],
+  [/^Welkomsttegoed vraagt een aangemeld Claude-account op deze computer\.$/, 'The welcome credit needs a signed-in Claude account on this computer.'],
+  [/^Deze code is al op een andere computer in gebruik\. Nieuwe computer\? Mail ons met je code, dan zetten we hem over\.$/, 'This code is already in use on another computer. New computer? E-mail us with your code and we will move it over.'],
+  [/^Deze code is al op een andere computer in gebruik\. Nieuwe computer\? Mail (.*) met je code, dan zetten we hem over\.$/, 'This code is already in use on another computer. New computer? E-mail $1 with your code and we will move it over.'],
+  [/^Je maandgrens voor automatisch bijladen \(\$([\d.,]+)\) is bereikt\. Volgende maand gaat het weer vanzelf; nu kun je tegoed met de hand kopen\.$/, 'Your monthly limit for automatic top-ups ($$$1) has been reached. Next month it runs again by itself; for now you can buy credit by hand.'],
+]
+/** A text from the server in the language the person sees. */
+export const vertaal = tekst => {
+  if (t('nl', 'en') === 'nl') return tekst
+  for (const [p, en] of SERVER_EN) if (p.test(tekst)) return tekst.replace(p, en)
+
+  return tekst
+}
+const geenVerbinding = (zo = false) => t(`Geen verbinding met de server van tokensaver.ai.${zo ? ' Probeer het zo nog eens.' : ''}`, `No connection with the tokensaver.ai server.${zo ? ' Please try again shortly.' : ''}`)
+const weigerde = r => (typeof r.fout === 'string' ? vertaal(r.fout) : t(`De server weigerde (${r.status}).`, `The server refused (${r.status}).`))
+const klopt = () => t('Het antwoord van de server klopt niet.', "The server's answer does not check out.")
+const ONGELDIG = () => t('Ongeldige code. Kopieer hem in zijn geheel uit de mail, beginnend met ts1.', 'Invalid code. Copy it whole from the e-mail, starting with ts1.')
 /** Where codes are activated. TOKENSAVER_SERVER overrides it (a test server); what it answers is checked with PUBLIEK all the same. */
 export const SERVER = 'https://api.tokensaver.ai'
 
@@ -103,29 +162,29 @@ const bijladenUit = tegoedTekst => {
  */
 export const bijladen = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine() } = {}) => {
   const b = bijladenUit(tegoedTekst)
-  if (!b) return { fout: 'Automatisch bijladen staat niet aan op deze computer.', uit: true }
+  if (!b) return { fout: t('Automatisch bijladen staat niet aan op deze computer.', 'Automatic top-up is not on for this computer.'), uit: true }
   const r = await post(server, '/bijladen', { abo: b.abo, machine: m, sleutel: b.sleutel })
-  if (!r) return { fout: 'Geen verbinding met de server van tokensaver.ai.' }
-  if (!r.ok) return { fout: typeof r.o.fout === 'string' ? r.o.fout : `De server weigerde (${r.status}).`, ...(r.o.uit === true ? { uit: true } : {}) }
+  if (!r) return { fout: geenVerbinding() }
+  if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }), ...(r.o.uit === true ? { uit: true } : {}) }
   const c = controleerBewijs(r.o.bewijs, m, publiek)
 
-  return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: 'Het antwoord van de server klopt niet.' }
+  return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: klopt() }
 }
 /** Turns automatic top-ups on or off at the server. Returns { aan } or { fout }. */
 export const stand = async (tegoedTekst, aan, { server = process.env.TOKENSAVER_SERVER || SERVER, m = machine() } = {}) => {
   const b = bijladenUit(tegoedTekst)
-  if (!b) return { fout: 'Automatisch bijladen is op deze computer niet bekend.' }
+  if (!b) return { fout: t('Automatisch bijladen is op deze computer niet bekend.', 'Automatic top-up is not known on this computer.') }
   const r = await post(server, '/bijladen/stand', { abo: b.abo, machine: m, sleutel: b.sleutel, aan })
-  if (!r) return { fout: 'Geen verbinding met de server van tokensaver.ai.' }
+  if (!r) return { fout: geenVerbinding() }
 
-  return r.ok && typeof r.o.aan === 'boolean' ? { aan: r.o.aan } : { fout: typeof r.o.fout === 'string' ? r.o.fout : `De server weigerde (${r.status}).` }
+  return r.ok && typeof r.o.aan === 'boolean' ? { aan: r.o.aan } : { fout: weigerde({ fout: r.o.fout, status: r.status }) }
 }
 /**
  * Asks the server to bind the code to this computer. The same computer again is fine; another one is refused.
  * Returns { code: {id,usd,betaald,d,bewijs} } or { fout: text for the person }.
  */
 export const activeer = async (code, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine() } = {}) => {
-  if (!controleer(code, publiek)) return { fout: 'Ongeldige code. Kopieer hem in zijn geheel uit de mail, beginnend met ts1.' }
+  if (!controleer(code, publiek)) return { fout: ONGELDIG() }
   let antwoord
   try {
     const r = await fetch(`${server.replace(/\/$/, '')}/activeer`, {
@@ -135,14 +194,14 @@ export const activeer = async (code, { server = process.env.TOKENSAVER_SERVER ||
       signal: AbortSignal.timeout(15_000),
     })
     antwoord = await r.json().catch(() => ({}))
-    if (!r.ok) return { fout: typeof antwoord.fout === 'string' ? antwoord.fout : `De server weigerde (${r.status}).` }
+    if (!r.ok) return { fout: weigerde({ fout: antwoord.fout, status: r.status }) }
   } catch {
-    return { fout: 'Geen verbinding met de server van tokensaver.ai. Probeer het zo nog eens.' }
+    return { fout: geenVerbinding(true) }
   }
   const c = controleerBewijs(antwoord.bewijs, m, publiek)
   const b = leesBijladen(antwoord.bijladen)
 
-  return c ? { code: { ...c, bewijs: antwoord.bewijs, ...(b ? { bijladen: b } : {}) } } : { fout: 'Het antwoord van de server klopt niet.' }
+  return c ? { code: { ...c, bewijs: antwoord.bewijs, ...(b ? { bijladen: b } : {}) } } : { fout: klopt() }
 }
 /** The Claude account on this computer as a hash (never the e-mail address or the id itself): '' when there is none. */
 export const account = (pad = join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json')) => {
@@ -160,11 +219,11 @@ export const account = (pad = join(process.env.CLAUDE_CONFIG_DIR || os.homedir()
  */
 export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account() } = {}) => {
   const r = await post(server, '/welkom', { machine: m, account: a })
-  if (!r) return { fout: 'Geen verbinding met de server van tokensaver.ai.' }
-  if (!r.ok) return { fout: typeof r.o.fout === 'string' ? r.o.fout : `De server weigerde (${r.status}).`, ...(r.o.klaar === true ? { klaar: true } : {}) }
+  if (!r) return { fout: geenVerbinding() }
+  if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }), ...(r.o.klaar === true ? { klaar: true } : {}) }
   const c = controleerBewijs(r.o.bewijs, m, publiek)
 
-  return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: 'Het antwoord van de server klopt niet.' }
+  return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: klopt() }
 }
 /** What really counts on this computer: the stored codes with a good proof (with the signed amounts) and a good licence. */
 export const alles = (tegoedTekst, licentieTekst, { publiek = PUBLIEK, m = machine() } = {}) => {
@@ -200,7 +259,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [opdracht, a, b] = process.argv.slice(2)
   const klaar = (uit, fout) => {
     if (!uit) {
-      process.stderr.write(`${fout ?? 'Ongeldige code.'}\n`)
+      process.stderr.write(`${fout ?? t('Ongeldige code.', 'Invalid code.')}\n`)
       process.exit(1)
     }
     process.stdout.write(`${JSON.stringify(uit)}\n`)
