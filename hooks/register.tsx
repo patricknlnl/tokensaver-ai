@@ -2372,17 +2372,32 @@ export const register: Register = on => {
         {kaartje(
           tr(`Bespaard${sb.sinds ? ` sinds ${datum(sb.sinds)}` : ''}`, `Saved${sb.sinds ? ` since ${datum(sb.sinds)}` : ''}`),
           <Box flexDirection="column">
-            <Text size="title" weight="bold" bold color="success">
-              {delen(plus(sb.totaal.eigen, sb.totaal.instelling))[0]}
-            </Text>
-            <Text dimColor>{[tr('aantoonbaar door tokensaver en je instellingen', 'demonstrably by tokensaver and your settings'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
-            {pv && pvVerschil > 0 && (
-              <Text color="success" bold>
-                {tr(
-                  `Vergeleken met vóór de plugin: ${dollar(pvVerschil)} API-waarde minder (${pv.kop} per verzoek)`,
-                  `Compared with before the plugin: ${dollar(pvVerschil)} API value less (${pv.kop} per request)`,
-                )}
-              </Text>
+            {pv && pvVerschil > 0 ? (
+              <Box flexDirection="column">
+                <Text size="title" weight="bold" bold color="success">
+                  {dollar(pvVerschil)}
+                </Text>
+                <Text dimColor>
+                  {[
+                    tr(`minder dan vóór de plugin: ${pv.kop} per verzoek`, `less than before the plugin: ${pv.kop} per request`),
+                    tr('API-waarde', 'API value'),
+                    aboWaarde(abo, pvVerschil) ? tr(`${(aboWaarde(abo, pvVerschil)?.pct ?? 0).toFixed(0)}% van een weeklimiet`, `${(aboWaarde(abo, pvVerschil)?.pct ?? 0).toFixed(0)}% of a weekly limit`) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                <Text>
+                  {tr('Daarvan aantoonbaar door tokensaver en je instellingen: ', 'Of which demonstrably by tokensaver and your settings: ')}
+                  {een(plus(sb.totaal.eigen, sb.totaal.instelling))}
+                </Text>
+              </Box>
+            ) : (
+              <Box flexDirection="column">
+                <Text size="title" weight="bold" bold color="success">
+                  {delen(plus(sb.totaal.eigen, sb.totaal.instelling))[0]}
+                </Text>
+                <Text dimColor>{[tr('aantoonbaar door tokensaver en je instellingen', 'demonstrably by tokensaver and your settings'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
+              </Box>
             )}
             <Box marginTop={1} flexDirection="column">
               {[['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), sb.totaal.eigen], ['b-instelling', tr('Door je instellingen', 'By your settings'), sb.totaal.instelling]].map(([k, l, v]) => (
@@ -2423,8 +2438,8 @@ export const register: Register = on => {
             {pvTekst && (
               <Text dimColor>
                 {tr(
-                  `Per verzoek: ${pvTekst}. Wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Waarom is het totaal hierboven lager? Dat telt alleen wat aantoonbaar door tokensaver en je instellingen kwam. Het verschil per verzoek komt ook door ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen bewijs, en de 5% gaat er niet over.`,
-                  `Per request: ${pvTekst}. What one request cost on average in the 3 weeks before the plugin and since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Why is the total above lower? It counts only what demonstrably came from tokensaver and your settings. The difference per request also comes from other work, shorter chats and what the AI chose itself. A comparison, not proof, and the 5% is not about it.`,
+                  `Per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Waarom is het aantoonbare deel lager? Dat telt alleen wat aantoonbaar door tokensaver en je instellingen kwam. Het verschil per verzoek komt ook door ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen bewijs, en de 5% gaat er niet over.`,
+                  `Per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Why is the demonstrable part lower? It counts only what demonstrably came from tokensaver and your settings. The difference per request also comes from other work, shorter chats and what the AI chose itself. A comparison, not proof, and the 5% is not about it.`,
                 )}
               </Text>
             )}
