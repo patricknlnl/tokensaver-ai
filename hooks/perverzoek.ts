@@ -1,23 +1,60 @@
 // What one request cost before the plugin and since (made by hooks/perverzoek.mjs from the person's own chat logs). A comparison for
 // information: the kind of work can differ between the periods, so it is never added to the savings and never counts for the share
-// taken off the credit (that is only what the saver itself left out, tegoed.ts).
+// taken off the credit (that is only what the saver itself left out, tegoed.ts). The same goes for compacting earlier looked back on.
 
 import { t } from './taal'
 
-export type Vak = { verzoeken: number; usd: number; context: number }
-export type PerVerzoek = { v: 1; gemaakt: string; voorVan: string; sinds: string; voor: Vak; na: Vak }
+/** Per kind of token: fresh input, cache writes, cache reads, output. */
+export type Vier = { in: number; schrijf: number; lees: number; uit: number }
+// deel: the dollars per kind; tok: the tokens per kind (both measured, together or not at all)
+export type Vak = { verzoeken: number; usd: number; context: number; hulp?: { verzoeken: number; usd: number }; deel?: Vier; tok?: Vier }
+/** Compacting earlier, looked back on over the chats since the plugin (perverzoek.mjs vensterTerug), API value; calculated. */
+export type VensterTerug = { usd: number; compacties: number; verzoeken: number }
+export type PerVerzoek = {
+  v: 1
+  gemaakt: string
+  voorVan: string
+  sinds: string
+  // drempel: the size per model family at which the engine compacted on its own before the plugin (measured, the median)
+  voor: Vak & { drempel?: Record<string, number> }
+  na: Vak & { venster?: VensterTerug }
+}
 /** Fewer requests than this in either period: too few to compare. */
 export const MIN_VERZOEKEN = 300
+const isGetal = (n: unknown, min = 0) => typeof n === 'number' && Number.isFinite(n) && n >= min
 const isVak = (x: unknown): x is Vak => {
   const o = x as Partial<Vak> | null
-  return !!o && [o.verzoeken, o.usd, o.context].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+  return !!o && [o.verzoeken, o.usd, o.context].every(n => isGetal(n))
 }
+const isHulp = (x: unknown) => {
+  const o = x as Vak['hulp'] | null
+  return !!o && isGetal(o.verzoeken) && isGetal(o.usd)
+}
+const isVenster = (x: unknown): x is VensterTerug => {
+  const o = x as Partial<VensterTerug> | null
+  return !!o && isGetal(o.usd, -Infinity) && isGetal(o.compacties) && isGetal(o.verzoeken)
+}
+const isDrempel = (x: unknown): x is Record<string, number> => !!x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(n => isGetal(n, 1))
+const isVier = (x: unknown): x is Vier => {
+  const o = x as Partial<Vier> | null
+  return !!o && [o.in, o.schrijf, o.lees, o.uit].every(n => isGetal(n))
+}
+const vierUit = (o: Vier): Vier => ({ in: o.in, schrijf: o.schrijf, lees: o.lees, uit: o.uit })
+/** The split per kind, only when both halves are sound. */
+const delenVan = (deel: unknown, tok: unknown) => (isVier(deel) && isVier(tok) ? { deel: vierUit(deel), tok: vierUit(tok) } : {})
 export const leesPerVerzoek = (tekst: string): PerVerzoek | null => {
   try {
     const o = JSON.parse(tekst) as Partial<PerVerzoek> | null
     if (!o || o.v !== 1 || typeof o.gemaakt !== 'string' || typeof o.sinds !== 'string' || typeof o.voorVan !== 'string' || !isVak(o.voor) || !isVak(o.na)) return null
+    // the parts added later are optional: a broken one is left out, the rest stays
+    const { hulp: vh, drempel, deel: vd, tok: vt, ...voor } = o.voor
+    const { hulp: nh, venster, deel: nd, tok: nt, ...na } = o.na
 
-    return o as PerVerzoek
+    return {
+      ...(o as PerVerzoek),
+      voor: { ...voor, ...(isHulp(vh) ? { hulp: vh } : {}), ...delenVan(vd, vt), ...(isDrempel(drempel) ? { drempel } : {}) },
+      na: { ...na, ...(isHulp(nh) ? { hulp: nh } : {}), ...delenVan(nd, nt), ...(isVenster(venster) ? { venster } : {}) },
+    }
   } catch {
     return null
   }
@@ -42,5 +79,32 @@ export const perVerzoekTekst = (p: PerVerzoek | null): string | null => {
 
   return d ? t(`${d.kop} dan vóór de plugin (${d.van})`, `${d.kop} than before the plugin (${d.van})`) : null
 }
-/** Remade at most once a day. */
-export const moetPerVerzoek = (p: PerVerzoek | null, nu: number, sinds: string) => sinds !== '' && (!p || p.sinds !== sinds || !(nu - Date.parse(p.gemaakt) < 864e5))
+/** Compacting earlier, looked back on since `sinds` (API value, calculated); 0 when not made for that start day or not known. */
+export const vensterTerugUsd = (p: PerVerzoek | null, sinds: string) => (p && p.sinds === sinds && p.na.venster ? Math.max(0, p.na.venster.usd) : 0)
+const NAAM: Record<string, string> = { opus: 'Opus', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku' }
+/** The thresholds measured before the plugin, for the explanation ('Opus 268k, Fable 269k'); '' when none is known. */
+export const drempelTekst = (p: PerVerzoek | null) =>
+  Object.entries(p?.voor.drempel ?? {})
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([f, n]) => `${NAAM[f] ?? f} ${Math.round(n / 1000)}k`)
+    .join(', ')
+/** The subagents' share of the requests before the plugin and since (whole percent), or null when not known or not comparable. */
+export const hulpDeel = (p: PerVerzoek | null): { voor: number; na: number } | null =>
+  !perVerzoekDelen(p) || !p?.voor.hulp || !p.na.hulp ? null : { voor: Math.round((p.voor.hulp.verzoeken / p.voor.verzoeken) * 100), na: Math.round((p.na.hulp.verzoeken / p.na.verzoeken) * 100) }
+export type Waar = { k: 'nieuw' | 'uit' | 'lees'; usd: number; voor: number; na: number }
+/**
+ * Where the difference per request lies, measured: per kind of token what the requests since would have cost more at the old rate
+ * (they add up to the whole difference), with the tokens per request before and since. Null when not comparable or not split.
+ * nieuw: new in the context (cache writes and fresh input); uit: what the AI writes, thinking included; lees: the context read back.
+ */
+export const verschilWaar = (p: PerVerzoek | null): Waar[] | null => {
+  if (!perVerzoekDelen(p) || !p) return null
+  const { voor, na } = p
+  if (!voor.deel || !voor.tok || !na.deel || !na.tok) return null
+  const [vd, vt, nd, nt] = [voor.deel, voor.tok, na.deel, na.tok]
+  const rij = (k: Waar['k'], d: (v: Vier) => number) => ({ k, usd: na.verzoeken * (d(vd) / voor.verzoeken - d(nd) / na.verzoeken), voor: d(vt) / voor.verzoeken, na: d(nt) / na.verzoeken })
+
+  return [rij('nieuw', v => v.schrijf + v.in), rij('uit', v => v.uit), rij('lees', v => v.lees)]
+}
+/** Remade at most once a day, and at once when the file is from before the look-back on compacting earlier. */
+export const moetPerVerzoek = (p: PerVerzoek | null, nu: number, sinds: string) => sinds !== '' && (!p || p.sinds !== sinds || !p.na.venster || !(nu - Date.parse(p.gemaakt) < 864e5))

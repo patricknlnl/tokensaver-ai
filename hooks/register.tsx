@@ -20,7 +20,7 @@ import { staatAan, zetAan } from './bijwerk'
 import { STAFFEL } from './staffel'
 import { AANDEEL } from './spaar'
 import type { Echt } from './tegoed'
-import { leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil } from './perverzoek'
+import { drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilWaar, vensterTerugUsd } from './perverzoek'
 import type { Functie } from './licentie'
 import { forkKost, gered, gezien, leesKost, leesMax, magWarm, wachtMs } from './warm'
 import type { Laatste } from './warm'
@@ -695,6 +695,17 @@ const rekenTerug = async ($: EngineInterface) => {
 // Information only: never added to the savings and never part of the share taken off the credit.
 const perVerzoekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/perverzoek.json`
 const leesPV = async ($: EngineInterface) => leesPerVerzoek(await $.fs.read(await perVerzoekPad($)).catch(() => ''))
+// Reading files as images (beeld), counted since the start: how often, and the image tokens against the same text as tokens (calculated).
+const leesBeeldTel = async ($: EngineInterface) => {
+  try {
+    const o = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/beeld-tel.json`)) as { n?: unknown; inG?: unknown; inZ?: unknown }
+    const [n, inG, inZ] = [o.n, o.inG, o.inZ]
+
+    return typeof n === 'number' && typeof inG === 'number' && typeof inZ === 'number' && [n, inG, inZ].every(x => Number.isFinite(x) && x >= 0) && n > 0 ? { n, inG, inZ } : null
+  } catch {
+    return null
+  }
+}
 let pvBezig = false
 const perVerzoekBij = async ($: EngineInterface) => {
   if (pvBezig) return
@@ -2305,6 +2316,12 @@ export const register: Register = on => {
     const pvTekst = perVerzoekTekst(pvRuw)
     const pv = perVerzoekDelen(pvRuw)
     const pvVerschil = perVerzoekVerschil(pvRuw)
+    // compacting earlier, looked back on over the chats since the plugin (calculated), and the part of it the live count did not hold
+    const vensterTerug = vensterTerugUsd(pvRuw, sb.sinds)
+    const vensterExtra = Math.max(0, vensterTerug - (sb.totaal.onderdeel.venster ?? 0))
+    const pvWaar = verschilWaar(pvRuw)
+    const pvHulp = hulpDeel(pvRuw)
+    const beeldTel = await leesBeeldTel($)
     const dezeVersie = await eigenVersie($)
     const huisMap = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
     const instPad = `${huisMap}/.claude/settings.json`
@@ -2374,23 +2391,52 @@ export const register: Register = on => {
     // One amount, in the money really paid: API dollars, or the subscription's share once it is measured.
     const plus = (p: Herkomst, q: Herkomst): Herkomst => ({ api: p.api + q.api, abo: p.abo + q.abo, onbekend: p.onbekend + q.onbekend })
     const isOmgerekend = aboWaarde(abo, 1) !== null
-    // one amount per row: on a subscription the share of its price and of the weekly limit, with the API value behind it
-    const een = (v: Herkomst) => {
-      const alles = v.api + v.abo + v.onbekend
-      const w = v.abo > 0 ? aboWaarde(abo, v.abo) : null
-      if (Math.abs(alles) < 0.005) return '–'
-      if (!w) return tr(`${dollar(alles)} API-waarde`, `${dollar(alles)} API value`)
+    const som = (v: Herkomst) => v.api + v.abo + v.onbekend
+    // an amount as a share of one weekly limit: worded so it is not read as the share saved
+    const weekDeel = (n: number) => {
+      const w = aboWaarde(abo, n)
 
-      return tr(`${dollar(alles)} API-waarde · ${w.pct.toFixed(1).replace('.', ',')}% van een weeklimiet`, `${dollar(alles)} API value · ${w.pct.toFixed(1)}% of a weekly limit`)
+      return w ? tr(`gelijk aan ${w.pct.toFixed(1).replace('.', ',')}% van een weeklimiet`, `equal to ${w.pct.toFixed(1)}% of a weekly limit`) : ''
     }
     const delen = (v: Herkomst): [string, string] => {
-      const alles = v.api + v.abo + v.onbekend
-      const w = v.abo > 0 ? aboWaarde(abo, v.abo) : null
+      const alles = som(v)
       if (Math.abs(alles) < 0.005) return ['–', '']
-      if (!w) return [dollar(alles), tr('API-waarde', 'API value')]
 
-      // the API value first, as the per-request comparison is in API prices too; the subscription share is small and only beside it
-      return [dollar(alles), tr(`API-waarde · ${w.pct.toFixed(1).replace('.', ',')}% van een weeklimiet`, `API value · ${w.pct.toFixed(1)}% of a weekly limit`)]
+      // the API value first, as the per-request comparison is in API prices too; the subscription share only beside it
+      return [dollar(alles), [tr('API-waarde', 'API value'), v.abo > 0 ? weekDeel(v.abo) : ''].filter(Boolean).join(' · ')]
+    }
+    // the savings card's rows: what is counted, what is calculated afterwards, and with the per-request comparison what is left
+    const aantoonbaar = som(sb.totaal.eigen) + som(sb.totaal.instelling) + vensterExtra
+    const rest = pv ? pvVerschil - aantoonbaar : 0
+    const spaarRijen: [string, string, number, string][] = [
+      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(sb.totaal.eigen), tr('geteld', 'counted')],
+      ['b-instelling', tr('Door je instellingen', 'By your settings'), som(sb.totaal.instelling), tr('geteld', 'counted')],
+      ...(vensterExtra >= 0.005 ? [['b-venster', tr('Eerder samengevat, achteraf', 'Compacted earlier, afterwards'), vensterExtra, tr('berekend', 'calculated')] as [string, string, number, string]] : []),
+      ...(rest >= 0.005 ? [['b-rest', tr('Rest, niet aan één oorzaak toe te wijzen', 'Rest, not down to one cause'), rest, tr('gemeten verschil', 'measured difference')] as [string, string, number, string]] : []),
+    ]
+    const WAAR_NAAM: Record<'nieuw' | 'uit' | 'lees', [string, string]> = {
+      nieuw: ['Nieuw in de context (cache schrijven)', 'New in the context (cache writes)'],
+      uit: ['Wat de AI schrijft, ook denkwerk', 'What the AI writes, thinking included'],
+      lees: ['De context bij elk verzoek (cache lezen)', 'The context with each request (cache reads)'],
+    }
+    const tokens = (n: number) => {
+      const komma = (x: string) => (taalNu === 'en' ? x : x.replace('.', ','))
+      if (n >= 1e6) return `${komma((n / 1e6).toFixed(1))}${tr(' mln', 'M')}`
+      if (n >= 10_000) return `${Math.round(n / 1000)}k`
+
+      return n >= 1000 ? `${komma((n / 1000).toFixed(1))}k` : `${Math.round(n)}`
+    }
+    // beside a part's counted amount: for image reading how often and the tokens, for compacting earlier the amount looked back on
+    const deelErbij = (k: string) => {
+      const b = sch.totaal.beeld
+      if (k === 'beeld' && beeldTel)
+        return tr(
+          `${beeldTel.n} keer, ${tokens(beeldTel.inG)} beeldtokens i.p.v. ${tokens(beeldTel.inZ)} als tekst (berekend)${b && b.n > 0 ? `; ${b.terug} van ${b.n} keer daarna toch als tekst gelezen` : ''}`,
+          `${beeldTel.n} times, ${tokens(beeldTel.inG)} image tokens instead of ${tokens(beeldTel.inZ)} as text (calculated)${b && b.n > 0 ? `; ${b.terug} of ${b.n} times read as text after all` : ''}`,
+        )
+      if (k === 'venster' && vensterTerug >= 0.005) return tr(`live geteld; achteraf berekend ${usd(vensterTerug)} sinds ${datum(sb.sinds)}`, `counted live; calculated afterwards ${usd(vensterTerug)} since ${datum(sb.sinds)}`)
+
+      return ''
     }
     // what is estimated or calculated, beside the counted amount, never added to it (a subagent can be in both: no sum)
     const erbij = (t: Tijdvak) => {
@@ -2885,7 +2931,7 @@ export const register: Register = on => {
           {kaartje(
             tr('Bespaard per onderdeel (totaal, API-waarde)', 'Saved per part (total, API value)'),
             <Box flexDirection="column">
-              {ONDERDELEN.map(([k, naam]) => rij(`deel-${k}`, tr(naam, ONDERDEEL_EN[k] ?? naam), usd(sb.totaal.onderdeel[k] ?? 0)))}
+              {ONDERDELEN.map(([k, naam]) => rij(`deel-${k}`, tr(naam, ONDERDEEL_EN[k] ?? naam), [usd(sb.totaal.onderdeel[k] ?? 0), deelErbij(k)].filter(Boolean).join(' · ')))}
               {(sb.totaal.schatting[GESCHAT] ?? 0) > 0 && rij('deel-geschat', tr('Lager denkniveau', 'Lower thinking level'), tr(`${usd(sb.totaal.schatting[GESCHAT] ?? 0)} (geschat, nergens meegeteld)`, `${usd(sb.totaal.schatting[GESCHAT] ?? 0)} (estimated, not counted anywhere)`))}
               {(sb.totaal.schatting[GESCHAT_ZELF] ?? 0) > 0 &&
                 rij('deel-zelf', tr('Hulpagent door de AI zelf op goedkoper model', 'Subagent put on a cheaper model by the AI itself'), tr(`${usd(sb.totaal.schatting[GESCHAT_ZELF] ?? 0)} (geschat, nergens meegeteld)`, `${usd(sb.totaal.schatting[GESCHAT_ZELF] ?? 0)} (estimated, not counted anywhere)`))}
@@ -2937,17 +2983,9 @@ export const register: Register = on => {
                   {dollar(pvVerschil)}
                 </Text>
                 <Text dimColor>
-                  {[
-                    tr(`minder dan vóór de plugin: ${pv.kop} per verzoek`, `less than before the plugin: ${pv.kop} per request`),
-                    tr('API-waarde', 'API value'),
-                    aboWaarde(abo, pvVerschil) ? tr(`${(aboWaarde(abo, pvVerschil)?.pct ?? 0).toFixed(0)}% van een weeklimiet`, `${(aboWaarde(abo, pvVerschil)?.pct ?? 0).toFixed(0)}% of a weekly limit`) : '',
-                  ]
+                  {[tr(`minder dan vóór de plugin: ${pv.kop} per verzoek`, `less than before the plugin: ${pv.kop} per request`), tr('API-waarde, gemeten', 'API value, measured'), weekDeel(pvVerschil)]
                     .filter(Boolean)
                     .join(' · ')}
-                </Text>
-                <Text>
-                  {tr('Daarvan aantoonbaar door tokensaver en je instellingen: ', 'Of which demonstrably by tokensaver and your settings: ')}
-                  {een(plus(sb.totaal.eigen, sb.totaal.instelling))}
                 </Text>
               </Box>
             ) : (
@@ -2959,12 +2997,12 @@ export const register: Register = on => {
               </Box>
             )}
             <Box marginTop={1} flexDirection="column">
-              {[['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), sb.totaal.eigen], ['b-instelling', tr('Door je instellingen', 'By your settings'), sb.totaal.instelling]].map(([k, l, v]) => (
-                <Box key={k as string}>
-                  <Box width={28}>
-                    <Text>{l as string}</Text>
+              {spaarRijen.map(([k, l, v, soort]) => (
+                <Box key={k}>
+                  <Box width={40}>
+                    <Text>{l}</Text>
                   </Box>
-                  <Text>{een(v as Herkomst)}</Text>
+                  <Text>{Math.abs(v) < 0.005 ? '–' : `${dollar(v)} ${soort}`}</Text>
                 </Box>
               ))}
             </Box>
@@ -2975,15 +3013,50 @@ export const register: Register = on => {
             </Box>
           </Box>,
           <Box flexDirection="column">
+            {pvWaar && (
+              <Box flexDirection="column" marginBottom={1}>
+                <Text>{tr('Waar het verschil per verzoek zit (gemeten)', 'Where the difference per request lies (measured)')}</Text>
+                {pvWaar.map(w => (
+                  <Box key={`waar-${w.k}`}>
+                    <Box width={44}>
+                      <Text>{tr(WAAR_NAAM[w.k][0], WAAR_NAAM[w.k][1])}</Text>
+                    </Box>
+                    <Text>{`${dollar(w.usd)} · ${tokens(w.voor)} → ${tokens(w.na)} ${tr('tokens per verzoek', 'tokens per request')}`}</Text>
+                  </Box>
+                ))}
+                {pvHulp && (
+                  <Text dimColor>
+                    {tr(`Hulpagents deden ${pvHulp.voor}% van de verzoeken vóór de plugin en ${pvHulp.na}% sindsdien.`, `Subagents made ${pvHulp.voor}% of the requests before the plugin and ${pvHulp.na}% since.`)}
+                  </Text>
+                )}
+                <Text dimColor>
+                  {tr(
+                    'Hetzelfde verschil, opgesplitst naar soort tokens. Op nieuw in de context werken de kaart, ingekorte uitvoer, beeld en warmhouden; op de context eerder samenvatten; op wat de AI schrijft een lager denkniveau. Ander werk verandert ze ook.',
+                    'The same difference, split by kind of token. The map, shortened output, image reading and keeping the cache warm act on what is new in the context; compacting earlier on the context; a lower thinking level on what the AI writes. Other work changes them too.',
+                  )}
+                </Text>
+              </Box>
+            )}
             <Text dimColor>
               {tr(
-                'Geteld: tokensaver-techniek is wat tokensaver zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin). Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
-                "Counted: tokensaver's technique is what tokensaver itself demonstrably left out (map, shortened output, lean browser, shorter start). Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
+                'Geteld: tokensaver-techniek is wat tokensaver zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden). Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
+                "Counted: tokensaver's technique is what tokensaver itself demonstrably left out (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm). Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
               )}
             </Text>
+            {vensterExtra >= 0.005 && (
+              <Text dimColor>
+                {tr(
+                  `Eerder samengevat, achteraf berekend: tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live. Telt niet voor de 5%.`,
+                  `Compacted earlier, calculated afterwards: tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique. Does not count for the 5%.`,
+                )}
+              </Text>
+            )}
             <Text dimColor>
               {isOmgerekend
-                ? tr('API-waarde: wat het via de API had gekost. Procent: hoeveel van één weeklimiet van je abonnement dat is.', 'API value: what it would have cost through the API. Percent: how much of one weekly limit of your subscription that is.')
+                ? tr(
+                    'API-waarde: wat het via de API had gekost. "Gelijk aan N% van een weeklimiet": zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
+                    'API value: what it would have cost through the API. "Equal to N% of a weekly limit": that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
+                  )
                 : tr('API-waarde: wat het via de API had gekost.', 'API value: what it would have cost through the API.')}
             </Text>
             {erbij(sb.totaal) !== '' && (
@@ -2997,8 +3070,8 @@ export const register: Register = on => {
             {pvTekst && (
               <Text dimColor>
                 {tr(
-                  `Per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Waarom is het aantoonbare deel lager? Dat telt alleen wat aantoonbaar door tokensaver en je instellingen kwam. Het verschil per verzoek komt ook door ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen bewijs, en de 5% gaat er niet over.`,
-                  `Per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Why is the demonstrable part lower? It counts only what demonstrably came from tokensaver and your settings. The difference per request also comes from other work, shorter chats and what the AI chose itself. A comparison, not proof, and the 5% is not about it.`,
+                  `Per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Rest: het deel van dat verschil dat niet aan één oorzaak toe te wijzen is. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen bewijs, en de 5% gaat er niet over.`,
+                  `Per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Rest: the part of that difference that is not down to one cause. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself. A comparison, not proof, and the 5% is not about it.`,
                 )}
               </Text>
             )}
@@ -3043,8 +3116,8 @@ export const register: Register = on => {
                   `sch-${o}`,
                   DEELNAAM[o] ?? o,
                   tr(
-                    `${g < -0.004 ? `kostte ${dollar(-g)}` : `leverde ${dollar(Math.max(g, 0))} op`} in 7 dagen (API-waarde)${o === 'beeld' && sch.totaal.beeld ? `, ${sch.totaal.beeld.n} keer gelezen, ${sch.totaal.beeld.terug} keer daarna toch met Read` : ''}`,
-                    `${g < -0.004 ? `cost ${dollar(-g)}` : `saved ${dollar(Math.max(g, 0))}`} in 7 days (API value)${o === 'beeld' && sch.totaal.beeld ? `, read ${sch.totaal.beeld.n} times, ${sch.totaal.beeld.terug} times read with Read after all` : ''}`,
+                    `${g < -0.004 ? `kostte ${dollar(-g)}` : `leverde ${dollar(Math.max(g, 0))} op`} in 7 dagen (API-waarde)${o === 'beeld' && sch.totaal.beeld ? `, ${sch.totaal.beeld.n} keer als beeld gelezen, ${sch.totaal.beeld.terug} keer daarna toch als tekst` : ''}`,
+                    `${g < -0.004 ? `cost ${dollar(-g)}` : `saved ${dollar(Math.max(g, 0))}`} in 7 days (API value)${o === 'beeld' && sch.totaal.beeld ? `, read ${sch.totaal.beeld.n} times as images, ${sch.totaal.beeld.terug} times as text after all` : ''}`,
                   ),
                 )
               )
