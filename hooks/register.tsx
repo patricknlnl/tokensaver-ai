@@ -1761,6 +1761,29 @@ export const register: Register = on => {
       }
     }).catch(($, e, next) => next(e))
 
+  // A search (Grep) in an earlier chat, a .jsonl under .claude/projects: once per chat and per subagent, how the map reads it for
+  // less. Here and not in kaart-hook.mjs: that hook started node for every search, about 90 ms each, for a tip that rarely comes.
+  const chatTip = new Set<string>()
+  on('tool.call', { tool: 'Grep' }, async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      const wie = e.agentId ?? ''
+      const p = e.path
+      if (ran.deny !== undefined || chatTip.has(wie) || typeof p !== 'string' || /^[\\/]{2}/.test(p) || !/\.jsonl$/i.test(p)) return ran
+      const vol = /^(?:[a-z]:)?[\\/]/i.test(p) ? p : `${(await $.session.cwd()).replace(/[\\/]+$/, '')}/${p}`
+      if (!/[\\/]\.claude[\\/]projects[\\/]/i.test(vol) || (await lees($)) || (await leesKaartUit($)) || !(await magHier($, 'kaart'))) return ran
+      if ((await $.fs.stat(vol)).kind !== 'file') return ran
+      chatTip.add(wie)
+      const kaart = `${$.plugin.root.replaceAll('\\', '/')}/skills/kaart/scripts/kaart.mjs`
+      const tipZin = `Long file. Next time cheaper: node "${kaart}" <file> (map), then <file> 3,5 (those parts) or <file> find <word,word>; several calls in one command.`
+      void logRegel($, promptRegel(e.agentId, 'tip-chat', tipZin.length))
+
+      return { ...ran, context: [...(ran.context ?? []), tipZin] }
+    } catch {
+      return ran
+    }
+  }).catch(($, e, next) => next(e))
+
   let tip = false
   const eerder = new Map<string, number>() // shortened commands of this chat, to take off a later #full
   const naamVan = new Map<string, string>() // shortened command -> its kept output
