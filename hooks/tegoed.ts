@@ -5,7 +5,7 @@
 // codes with a good proof count (`echt`). Not tamper-proof: what was taken off (`af`) lives on this machine, like any local licence.
 import { leesLicentie } from './licentie'
 import type { Licentie } from './licentie'
-import { AANDEEL, grondslag, spaarBeeld } from './spaar'
+import { AANDEEL, grondslag, spaarBeeld, standaardPrijs } from './spaar'
 import { t } from './taal'
 import type { Abo, SpaarBoek } from './spaar'
 
@@ -68,11 +68,13 @@ export const voegCode = (t: Tegoed, c: Code): { tegoed: Tegoed; nieuw: boolean }
   t.codes.some(x => x.id === c.id) ? { tegoed: t, nieuw: false } : { tegoed: { ...t, codes: [...t.codes, c], opGemeld: false }, nieuw: true }
 
 /** What the savings booked since the last save cost: the share of what the saver itself left out, on the API in dollars, on a
- * subscription as the share of its price (only once that could be measured). Never of an estimate, never of a cheaper model the person chose. */
-export const afschrijving = (erbij: SpaarBoek, abo: Abo): number => {
+ * subscription as the share of its price (only once that could be measured). Never of an estimate, never of a cheaper model the person chose.
+ * The price is the plan's list price (standaardPrijs: Pro $20, Max 5x $100, Max 20x $200), never the one typed with
+ * /tokensaver abonnement, which only changes what the panel shows; a plan not known pays nothing on the subscription part. */
+export const afschrijving = (erbij: SpaarBoek, abo: Abo, plan: string): number => {
   const t = spaarBeeld(erbij, '9999-12-31').totaal
 
-  return Math.max(0, grondslag(t.eigen, abo).bedrag) * AANDEEL
+  return Math.max(0, grondslag(t.eigen, { ...abo, prijsMaand: standaardPrijs(plan) }).bedrag) * AANDEEL
 }
 /** Takes `bedrag` off, never below nought, and books it on `dag` (yyyy-mm-dd) when given. `isOp`: the credit ran out just now and
  * the message was not given yet. */

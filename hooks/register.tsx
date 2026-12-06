@@ -225,7 +225,8 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   if (!moetBetalen(l, planVoor(await leesBron($).catch(() => ''), planNu))) return
   const t = await leesTegoedHier($)
   if (saldo(t) <= 0) return
-  const r = schrijfAf(t, afschrijving(erbij, await leesAbo($)), await vandaag($))
+  const abo = await leesAbo($)
+  const r = schrijfAf(t, afschrijving(erbij, abo, planNu), await vandaag($))
   if (r.tegoed === t) return
   // only what was taken off changes: the codes in the file stay as they are
   await $.fs.write(await tegoedPad($), JSON.stringify({ ...(await leesTegoedRuw($)), af: r.tegoed.af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
