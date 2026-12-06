@@ -2,6 +2,7 @@
 // information: the kind of work can differ between the periods, so it is never added to the savings and never counts for the share
 // taken off the credit (that is only what the saver itself left out, tegoed.ts). The same goes for compacting earlier looked back on.
 
+import { prijs } from './geld'
 import { t } from './taal'
 
 /** Per kind of token: fresh input, cache writes, cache reads, output. */
@@ -73,6 +74,26 @@ export const perVerzoekDelen = (p: PerVerzoek | null): { kop: string; van: strin
 /** What the requests since the plugin would have cost more at the old price per request (API value), or 0 when not comparable. */
 export const perVerzoekVerschil = (p: PerVerzoek | null) =>
   !perVerzoekDelen(p) || !p ? 0 : Math.max(0, p.na.verzoeken * (p.voor.usd / p.voor.verzoeken - p.na.usd / p.na.verzoeken))
+/** One entry of the day book (instel.ts Post) with its model: the requests, their API value, the tokens written for one hour. */
+export type DagPost = { model: string; n: number; usd: number; s1?: number }
+/**
+ * What some requests from the day book (today, the last 7 days) would have cost more at the price per request before the plugin: the
+ * same measure as the big amount, API value, measured. The look-back prices every cache write at 1.25 times, so the live count's
+ * surcharge on one-hour writes is taken off again, at the model's base input price. An entry without a price is left out, as the
+ * look-back leaves such a model out. Null when there is nothing fair to compare; below 0 when they cost more per request than before.
+ */
+export const verschilVan = (p: PerVerzoek | null, posten: readonly DagPost[]): number | null => {
+  if (!perVerzoekDelen(p) || !p) return null
+  const oud = p.voor.usd / p.voor.verzoeken
+  let som = 0
+  for (const x of posten) {
+    const pr = prijs(x.model, 0)
+    if (!pr || !(x.usd > 0) || !(x.n > 0)) continue
+    som += x.n * oud - (x.usd - ((x.s1 ?? 0) * pr[0] * 0.75) / 1e6)
+  }
+
+  return som
+}
 /** The one line for the overview, or null when there is nothing fair to compare yet. */
 export const perVerzoekTekst = (p: PerVerzoek | null): string | null => {
   const d = perVerzoekDelen(p)

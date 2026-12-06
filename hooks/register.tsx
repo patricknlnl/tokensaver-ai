@@ -20,7 +20,7 @@ import { staatAan, zetAan } from './bijwerk'
 import { STAFFEL } from './staffel'
 import { AANDEEL } from './spaar'
 import type { Echt } from './tegoed'
-import { drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilWaar, vensterTerugUsd } from './perverzoek'
+import { type DagPost, drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilVan, verschilWaar, vensterTerugUsd } from './perverzoek'
 import type { Functie } from './licentie'
 import { forkKost, gered, gezien, leesKost, leesMax, magWarm, wachtMs } from './warm'
 import type { Laatste } from './warm'
@@ -2302,7 +2302,8 @@ export const register: Register = on => {
     const magBeeld = await magHier($, 'beeld')
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
     const nu = { hulpmodel: (await leesGrens($)) as '' | 'opus' | 'sonnet', hulpdenken: (await leesDenk($)) as '' | 'medium' | 'low' }
-    const x = beeld(voegSamen(await leesBoek($), teller), await vandaag($))
+    const boekNu = voegSamen(await leesBoek($), teller)
+    const x = beeld(boekNu, await vandaag($))
     const sb = spaarBeeld(voegSpaar(await toonSpaar($), spaar), await vandaag($))
     const abo = await leesAbo($)
     const bron = await leesBron($)
@@ -2321,6 +2322,13 @@ export const register: Register = on => {
     const vensterExtra = Math.max(0, vensterTerug - (sb.totaal.onderdeel.venster ?? 0))
     const pvWaar = verschilWaar(pvRuw)
     const pvHulp = hulpDeel(pvRuw)
+    // today and the last 7 days in the measure of the big amount: the day book's requests at the old price per request, minus their cost
+    const postenVan = (isDag: (d: string) => boolean): DagPost[] =>
+      Object.entries(boekNu.dag)
+        .filter(([d]) => isDag(d))
+        .flatMap(([, k]) => Object.entries(k).map(([sleutel, q]) => ({ model: sleutel.split('|')[1] ?? '', n: q.n, usd: q.usd, s1: q.s1 })))
+    const pvVandaag = verschilVan(pvRuw, postenVan(d => d === dagNu))
+    const pvWeek = verschilVan(pvRuw, postenVan(d => d <= dagNu && (Date.parse(dagNu) - Date.parse(d)) / 864e5 < 7))
     const beeldTel = await leesBeeldTel($)
     const dezeVersie = await eigenVersie($)
     const huisMap = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
@@ -2404,6 +2412,15 @@ export const register: Register = on => {
 
       // the API value first, as the per-request comparison is in API prices too; the subscription share only beside it
       return [dollar(alles), [tr('API-waarde', 'API value'), v.abo > 0 ? weekDeel(v.abo) : ''].filter(Boolean).join(' · ')]
+    }
+    // a total in the measure of the big amount, with the part of the same days that tokensaver and the settings counted beside it
+    const totaalDelen = (v: number, vak: Tijdvak): [string, string] => {
+      if (Math.abs(v) < 0.005) return ['–', '']
+      if (v < 0) return [dollar(v), tr('duurder per verzoek dan vóór de plugin', 'more per request than before the plugin')]
+      const geteld = som(plus(vak.eigen, vak.instelling))
+      const naast = geteld < 0.005 ? '' : geteld <= v ? tr(`waarvan ${dollar(geteld)} geteld`, `of which ${dollar(geteld)} counted`) : tr(`geteld ${dollar(geteld)}`, `counted ${dollar(geteld)}`)
+
+      return [dollar(v), [tr('API-waarde, gemeten', 'API value, measured'), naast].filter(Boolean).join(' · ')]
     }
     // the savings card's rows: what is counted, what is calculated afterwards, and with the per-request comparison what is left
     const aantoonbaar = som(sb.totaal.eigen) + som(sb.totaal.instelling) + vensterExtra
@@ -3005,10 +3022,18 @@ export const register: Register = on => {
                   <Text>{Math.abs(v) < 0.005 ? '–' : `${dollar(v)} ${soort}`}</Text>
                 </Box>
               ))}
+              {pv && pvVerschil > 0 && rest >= 0.005 && <Text dimColor>{tr('Samen is dat het totaal hierboven.', 'Together that is the total above.')}</Text>}
             </Box>
             <Box marginTop={1} gap={3} flexWrap="wrap">
-              {cijfer('b-week', tr('Laatste 7 dagen', 'Last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling)))}
-              {cijfer('b-vandaag', tr('Vandaag', 'Today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling)))}
+              {pv && pvVerschil > 0 && pvWeek !== null && pvVandaag !== null
+                ? [
+                    cijfer('b-week', tr('Totaal laatste 7 dagen', 'Total last 7 days'), totaalDelen(pvWeek, sb.week)),
+                    cijfer('b-vandaag', tr('Totaal vandaag', 'Total today'), totaalDelen(pvVandaag, sb.vandaag)),
+                  ]
+                : [
+                    cijfer('b-week', tr('Laatste 7 dagen', 'Last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling))),
+                    cijfer('b-vandaag', tr('Vandaag', 'Today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling))),
+                  ]}
               {pv && cijfer('b-perverzoek', tr('Per verzoek', 'Per request'), [pv.kop, pv.van], 'success')}
             </Box>
           </Box>,
