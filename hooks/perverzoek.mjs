@@ -29,6 +29,17 @@ export const telRegel = (som, regel, { voorVan, sinds, tot }, gezien) => {
   vak.usd += (i * p[0] + s * p[0] * 1.25 + l * p[1] + o * p[2]) / 1e6
 }
 export const nieuweSom = () => ({ voor: leeg(), na: leeg() })
+/**
+ * The period before the plugin is measured once and then kept: Claude Code removes chat logs after a while (30 days unless set
+ * otherwise), so a later count of the same period only gets smaller. Same start day and same period: the larger count stays.
+ */
+export const houdVoor = (oud, nieuw) => {
+  const v = oud?.voor
+  const isZelfde = oud?.v === 1 && oud.sinds === nieuw.sinds && oud.voorVan === nieuw.voorVan
+  const isGoed = v && [v.verzoeken, v.usd, v.context].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+
+  return isZelfde && isGoed && v.verzoeken > nieuw.voor.verzoeken ? { ...nieuw, voor: { verzoeken: v.verzoeken, usd: v.usd, context: v.context }, voorBewaard: oud.voorBewaard ?? oud.gemaakt } : nieuw
+}
 
 const bestanden = (dir, uit = []) => {
   let l
@@ -58,7 +69,9 @@ const main = async () => {
     for await (const r of rl) telRegel(som, r, grens, gezien)
   }
   const dag = t => new Date(t).toLocaleDateString('sv-SE') // local date, as --sinds was given
-  const json = JSON.stringify({ v: 1, gemaakt: new Date().toISOString(), voorVan: dag(grens.voorVan), sinds: dag(sinds), ...som })
+  let oud = null
+  try { oud = JSON.parse(fs.readFileSync(uitP, 'utf8')) } catch {}
+  const json = JSON.stringify(houdVoor(oud, { v: 1, gemaakt: new Date().toISOString(), voorVan: dag(grens.voorVan), sinds: dag(sinds), ...som }))
   try { fs.mkdirSync(path.dirname(uitP), { recursive: true }); fs.writeFileSync(uitP, json) } catch {}
   console.log(json)
 }
