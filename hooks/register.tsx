@@ -22,8 +22,8 @@ import { AANDEEL } from './spaar'
 import type { Echt } from './tegoed'
 import { type DagPost, drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilVan, verschilWaar, vensterTerugUsd } from './perverzoek'
 import type { Functie } from './licentie'
-import { forkKost, gered, gezien, leesKost, leesMax, magWarm, wachtMs } from './warm'
-import type { Laatste } from './warm'
+import { forkKost, gered, gezien, leesKost, leesMax, magWarm, waaromNiet, wachtMs } from './warm'
+import type { Laatste, WarmNiet } from './warm'
 import { GRENS, isLezen, isLui, kort, slaOver } from './kort'
 import { type Gezien, HERHAAL_ZIN, isHerhaling } from './herhaal'
 import { UITZETBAAR, boekSchade, isSchade, leegSchade, leegVanzelf, leesVanzelf, moetUit, schadeBeeld, terugTekst, uitTekst, voegSchade, weekGeld, zetUit, zetWeerAan } from './schade'
@@ -537,17 +537,37 @@ const stopWarm = () => {
   warmTimer?.cancel()
   warmTimer = null
 }
+// Why a pause gets no read, in the log book, so that a pause that went cold anyway can be explained: a state (no request yet, no
+// hour, too small) once per process, an event (late: the computer slept; a turn ran; the most reads done) each time.
+const warmNietGehad = new Set<string>()
+const warmNiet = async ($: EngineInterface, r: WarmNiet | 'bezig', nu: number) => {
+  if (r === '' || r === 'uit') return
+  if (r === 'geen-verzoek' || r === 'geen-uur' || r === 'klein') {
+    if (warmNietGehad.has(r)) return
+    warmNietGehad.add(r)
+  }
+  await logRegel($, { k: 'warmniet', r, stil: laatste ? Math.round((nu - (warmSinds ?? laatste.at)) / 60000) : -1, keer: warmGedaan })
+}
 const planWarm = async ($: EngineInterface) => {
   stopWarm()
-  if (!laatste || !laatste.isUur || (await lees($)) || warmGedaan >= (await leesWarm($))) return
-  const ms = wachtMs(laatste, await $.clock.now())
-  if (ms > 0) warmTimer = $.clock.after(ms, () => void warm($).catch(() => undefined))
+  if (await lees($)) return
+  const max = await leesWarm($)
+  if (max <= 0) return
+  const nu = await $.clock.now()
+  const ms = laatste ? wachtMs(laatste, nu) : 0
+  // what will stand in the way when the read is due: five minutes before the hour is over, or now when that has passed
+  const niet = waaromNiet(laatste, nu + Math.max(0, ms), warmGedaan, max)
+  if (niet !== '') await warmNiet($, niet, nu)
+  else warmTimer = $.clock.after(Math.max(1000, ms), () => void warm($).catch(() => undefined))
 }
 const warm = async ($: EngineInterface) => {
   warmTimer = null
   const l = laatste
   const nu = await $.clock.now()
-  if (bezig || (await lees($)) || !magWarm(l, nu, warmGedaan, await leesWarm($))) return
+  if (bezig) return warmNiet($, 'bezig', nu)
+  if (await lees($)) return
+  const max = await leesWarm($)
+  if (!magWarm(l, nu, warmGedaan, max)) return warmNiet($, waaromNiet(l, nu, warmGedaan, max), nu)
   // no effort named and no tools: nothing moves ahead of the prompt, so the chat is read from the cache as it stands
   const r = await $.model.fork({ prompt: 'A keep-alive from a plugin, not from the user: reply with only the word ok, at once, without thinking it over.' })
   const u = r.isAnswered ? r.usage : null
@@ -1056,7 +1076,8 @@ const misschienDenk = async ($: EngineInterface) => {
 const misschien = async ($: EngineInterface) => {
   if (opnieuw || bezig || (await uitVoor($, 'begin'))) return
   const { t, klaar } = await leesLui($)
-  if (!klaar && goedkoop(await $.clock.now(), t, (await $.session.usage()).context.tokens, gecompact)) await nieuweLijst($)
+  // a pause kept warm (warm.ts) is no cold moment: the cache still stands, and a shorter list would have it all written again
+  if (!klaar && goedkoop(await $.clock.now(), Math.max(t, laatste?.at ?? 0), (await $.session.usage()).context.tokens, gecompact)) await nieuweLijst($)
 }
 const hervat = async ($: EngineInterface) => {
   if ((await leesLui($)).klaar) {
