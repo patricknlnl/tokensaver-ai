@@ -2,10 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Paneel, Stand } from '../types'
-import { DUW, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwerk'
+import { DUW, DUW_EN, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwerk'
+import { codeVan, wensVan } from './opdracht'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
 import { alleenHoofd, DENK_MIN, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
-import { PRIJSDATUM, dollar, erbij, isGeld, kosten, leegGeld, modelWinst, samengevat, stap, trap, volNaam } from './geld'
+import { PRIJSDATUM, dollar, erbij, isGeld, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
 import type { Geld, Verbruik } from './geld'
 import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
 import type { Boek, Bron } from './instel'
@@ -31,6 +32,7 @@ import { leesTerugkijk, terugKop, terugRegels, terugVoorbehoud } from './rapport
 import { modelZin, moetWeek, warmZin, weekZin } from './moment'
 import { inStukken, isWachten } from './wacht'
 import { kiesTaal, leesKeuze, ONDERDEEL_EN, TAAL_BESTAND, t as tr, taal, zetTaal } from './taal'
+import { leesMerk, merkTekst, metSchaduw, schaduwVan, vensterCompact, vensterStap } from './venster'
 import type { Taal } from './taal'
 import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 
@@ -774,6 +776,20 @@ const tel = ($: EngineInterface, voor: number, na: number, soort: 'kort' | 'star
   return rij
 }
 
+// Compacting earlier (venster.ts): the engine's own threshold before the plugin set its compaction window, and the model family it
+// was read for (geld.ts trap); null when the plugin did not set the window in this process or the threshold is not known.
+let standaard: { drempel: number; familie: number } | null = null
+const drempelVoor = (model: string) => (standaard && trap(model) === standaard.familie ? standaard.drempel : null)
+const ctxNu = new Map<string, number>() // loop -> its context at its last request
+const wachtKost = new Map<string, number>() // loop -> what its summary made ahead of time cost, until the compaction that uses it
+const modelVan = (draad: string) => (draad === '' ? hoofdModelNu : (hulpModel.get(draad) ?? ''))
+// What a compaction's own request cost, on the model of the loop (the engine reports its counts without the model).
+const compactKost = (draad: string, u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }) => {
+  const model = modelVan(draad)
+
+  return model ? kosten(model, { ...u, model }) : null
+}
+
 // One answered request: what the tokens left out were worth in it. Waits for the counts before it.
 const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
   rij = rij.then(async () => {
@@ -796,6 +812,11 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
       lijst = { usd, tokens: Math.max(0, tokens - l.geboekt) }
       l.geboekt = Math.max(l.geboekt, tokens)
     }
+    // compacting earlier: the context the loop would have had without the plugin's window goes along with it (calculated)
+    ctxNu.set(draad, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
+    const sch = schaduwVan(kas, draad)
+    const vroeg = sch ? vensterStap(sch, u, isUur(u, draad), drempelVoor(u.model)) : null
+    if (vroeg) kas = metSchaduw(vensterErbij(kas, vroeg.usd), draad, vroeg.schaduw)
     try {
       const bron = await spaarBron($)
       const dag = await vandaag($)
@@ -815,6 +836,7 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
       // a subagent off Fable while the main chat runs on Fable: what its tokens had cost on Fable left the Fable budget (calculated)
       if (draad !== '' && /fable/.test(hoofdModelNu) && !/fable/.test(u.model)) spaar = boekSpaar(spaar, dag, GESCHAT_FABLE, bron, kosten('claude-fable-5-2', u) ?? 0, 0)
       if (lijst) spaar = boekSpaar(spaar, dag, 'start', bron, lijst.usd, lijst.tokens)
+      if (vroeg) spaar = boekSpaar(spaar, dag, 'venster', bron, vroeg.usd, 0)
       spaarVuil = true
     } catch {
       // the day book never stands in the way of the cash book
@@ -972,7 +994,7 @@ const planDuw = async ($: EngineInterface) => {
       if (bezig || (await doorTot($)) === 0) return
       duwen++
       await doorLog($, { k: 'duw', n: duwen }).catch(() => undefined)
-      await $.prompt.submit({ text: DUW })
+      await $.prompt.submit({ text: tr(DUW, DUW_EN) })
     })().catch(() => undefined),
   )
 }
@@ -1121,18 +1143,35 @@ const keekTerug = async ($: EngineInterface, naam: string) => {
 // Compacting earlier: a chat past 200,000 tokens costs more per request, and since 0.37.0 the stretch before a compaction is kept
 // as a file that Read gives back as images. LeanMap/compactvenster holds the window in tokens (100000 or more), or 0 for "leave it".
 // Without that file: 200,000 when reading as images and the memory file are on, and the person has not set a window themselves.
+// Before it sets the window it reads the engine's own threshold for the session's model: what compacting earlier saves is calculated
+// against it (venster.ts). TOKENSAVER_VENSTER keeps both for this process, so a reload or another chat in it knows the window is the plugin's.
 const zetVenster = async ($: EngineInterface) => {
   const m = await map($)
   const bestand = await $.fs.read(`${m}/LeanMap/compactvenster`).catch(() => null)
   const gUit = (await $.fs.read(`${m}/LeanMap/geheugenuit`).catch(() => '')).trim() === '1'
   const eigen = await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
-  const wil = kiesVenster(bestand, eigen, beeldAanNu && !gUit && !(await isVanzelfUit($, 'beeld')))
+  const merk = leesMerk(await $.env.get('TOKENSAVER_VENSTER'))
+  const ons = merk !== null && merk.venster === eigen ? merk : null
+  if (ons) standaard = { drempel: ons.drempel, familie: ons.familie }
+  const wil = kiesVenster(bestand, ons ? undefined : eigen, beeldAanNu && !gUit && !(await isVanzelfUit($, 'beeld')))
   if (wil === null || wil === eigen) return
+  const b = ons ? undefined : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown, () => undefined)
+  const grens = b?.isAutoCompactEnabled ? b.autoCompactThreshold : undefined
+  const drempel = ons ? ons.drempel : typeof grens === 'number' && Number.isFinite(grens) ? grens : null
+  const familie = ons ? ons.familie : b ? trap(b.model.toLowerCase()) : 0
   const r = await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', wil)
-  await beeldLog($, { k: 'venster', venster: Number(wil), was: eigen ? Number(eigen) : 0, gezet: !(r as { deny?: unknown }).deny })
+  const gezet = !(r as { deny?: unknown }).deny
+  // counted only for a window the plugin set that compacts before the engine's own threshold would
+  const nieuw = gezet && drempel !== null && drempel > Number(wil) && familie > 0 ? { venster: wil, drempel, familie } : null
+  standaard = nieuw && { drempel: nieuw.drempel, familie: nieuw.familie }
+  if (gezet) await $.env.set('TOKENSAVER_VENSTER', nieuw ? merkTekst(nieuw) : undefined)
+  await beeldLog($, { k: 'venster', venster: Number(wil), was: eigen ? Number(eigen) : 0, gezet, drempel, bron: ons ? 'merk' : (b?.autocompactSource ?? null), model: ons ? familie : (b?.model ?? null), telt: nieuw !== null })
 }
 export const register: Register = on => {
   mapNu = undefined
+  standaard = null
+  ctxNu.clear()
+  wachtKost.clear()
   alleenBeeld.clear()
   tekstGelezen.clear()
   beeldAanNu = false
@@ -1183,21 +1222,47 @@ export const register: Register = on => {
     if (r.decision !== 'ask' || !onschuldig(e.tool, e.input) || (await doorTot($)) === 0) return r
     await doorLog($, { k: 'toegestaan', tool: e.tool, ...(typeof (e.input as { command?: unknown })?.command === 'string' ? { opdracht: ((e.input as { command: string }).command).slice(0, 200) } : {}) }).catch(() => undefined)
 
-    return { ...r, decision: 'allow', reason: 'tokensaver.ai doorwerken: deze opdracht leest alleen' }
+    return { ...r, decision: 'allow', reason: tr('tokensaver.ai doorwerken: deze opdracht leest alleen', 'tokensaver.ai keep working: this command only reads') }
   }).catch(($, e, next) => next(e))
 
   on('session.compact', async ($, e, next) => {
     const r = await next(e)
-    if (e.trigger === 'precompute' || r.skip !== undefined) return r
-    uitGezien.delete(e.agentId ?? '') // after compacting the earlier outputs are gone from the chat
-    // so are the tools a ToolSearch loaded; the engine's notes come again, shortened again, and count again
-    lijsten.get(e.agentId ?? '')?.geladen.clear()
-    for (const k of gemeten) if (k.split('|')[1] === (e.agentId ?? '')) gemeten.delete(k)
-    if (kas) {
-      kas = samengevat(kas, e.agentId ?? '')
-      if (delen) for (const n of Object.keys(delen)) delen[n] = deelSamengevat(delen[n] as Deel, e.agentId ?? '')
-      vuil = true
+    const draad = e.agentId ?? ''
+    // a summary made ahead of time: its request is paid now; the compaction that uses it reports none
+    if (e.trigger === 'precompute') {
+      const k = r.skip === undefined && r.usage ? compactKost(draad, r.usage) : null
+      if (k !== null) wachtKost.set(draad, k)
+
+      return r
     }
+    if (r.skip !== undefined) return r
+    uitGezien.delete(draad) // after compacting the earlier outputs are gone from the chat
+    // so are the tools a ToolSearch loaded; the engine's notes come again, shortened again, and count again
+    lijsten.get(draad)?.geladen.clear()
+    for (const k of gemeten) if (k.split('|')[1] === draad) gemeten.delete(k)
+    const kost = r.usage ? compactKost(draad, r.usage) : (wachtKost.get(draad) ?? null)
+    wachtKost.delete(draad)
+    const voor = ctxNu.get(draad) ?? r.tokensBefore ?? null
+    ctxNu.delete(draad)
+    // in line with the requests' counts (reken), so a subagent's request counted at the same time does not undo it
+    rij = rij
+      .then(async () => {
+        let g = samengevat(await laadKas($), draad)
+        if (delen) for (const n of Object.keys(delen)) delen[n] = deelSamengevat(delen[n] as Deel, draad)
+        // compacting earlier: a compaction the plugin's window caused costs its request, and starts or moves the loop's shadow
+        const v = vensterCompact(schaduwVan(g, draad), drempelVoor(modelVan(draad)), voor, kost, e.trigger === 'auto', standaard !== null)
+        g = metSchaduw(vensterErbij(g, v.usd), draad, v.schaduw)
+        kas = g
+        vuil = true
+        if (v.usd !== 0)
+          try {
+            spaar = boekSpaar(spaar, await vandaag($), 'venster', await spaarBron($), v.usd, 0)
+            spaarVuil = true
+          } catch {
+            // the day book never stands in the way of the cash book
+          }
+      })
+      .catch(() => undefined)
     if (e.agentId !== undefined) return r
     gecompact = true
     if (e.trigger === 'manual' && !opnieuw && !(await lees($))) await nieuweLijst($)
@@ -1635,7 +1700,7 @@ export const register: Register = on => {
       description: tr('tokensaver.ai aan of uit', 'tokensaver.ai on or off'),
       argumentHint: tr(
         '[aan|uit|hulpmodel opus|hulpmodel sonnet|hulpmodel uit|hulpdenken laag|hulpdenken middel|hulpdenken uit|instellingen|abonnement <prijs per maand>|tegoed <code>]',
-        '[on|off|hulpmodel opus|hulpmodel sonnet|hulpmodel uit|hulpdenken laag|hulpdenken middel|hulpdenken uit|settings|abonnement <price per month>|tegoed <code>]',
+        '[on|off|subagent-model opus|subagent-model sonnet|subagent-model off|subagent-thinking low|subagent-thinking medium|subagent-thinking off|settings|subscription <price per month>|credit <code>]',
       ),
       immediate: true,
     })
@@ -1671,18 +1736,17 @@ export const register: Register = on => {
 
   on('command.run', { command: 'tokensaver' }, async ($, e) => {
     await leesTaal($).catch(() => undefined)
-    // English words for the plain switches: on, off, settings
-    const ruw = (e.args ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
-    const wens = ({ on: 'aan', off: 'uit', settings: 'instellingen' } as Record<string, string>)[ruw] ?? ruw
+    // English and Dutch words both work: the English ones are turned into the Dutch ones (opdracht.ts)
+    const wens = wensVan(e.args ?? '')
     const hulp = /^hulpmodel (opus|sonnet|uit)$/.exec(wens)?.[1]
     const denk = /^hulpdenken (laag|middel|uit)$/.exec(wens)?.[1]
     const prijsMaand = /^abonnement (\d+(?:[.,]\d+)?)$/.exec(wens)?.[1]
     // The code is case-sensitive: taken from the arguments as typed, not from the lower-cased wish.
     if (/^tegoed\b/.test(wens)) {
-      const code = (e.args ?? '').trim().replace(/^tegoed\s*/i, '')
+      const code = codeVan(e.args ?? '')
       try {
         const t = await leesTegoedHier($)
-        if (!code) return { text: tr(`Tegoed: $${saldo(t).toFixed(2)}. Nieuw tegoed: /tokensaver tegoed <code>.`, `Credit: $${saldo(t).toFixed(2)}. To add credit: /tokensaver tegoed <code>.`) }
+        if (!code) return { text: tr(`Tegoed: $${saldo(t).toFixed(2)}. Nieuw tegoed: /tokensaver tegoed <code>.`, `Credit: $${saldo(t).toFixed(2)}. To add credit: /tokensaver credit <code>.`) }
         // a licence from the seller (tl1...): kept only when it is signed for this computer
         if (/^tl1\./.test(code)) {
           const was = await $.fs.read(await licentiePad($)).catch(() => '')
@@ -1737,7 +1801,7 @@ export const register: Register = on => {
     const door = /^doorwerken ?(.*)$/.exec(wens)?.[1]
     if (door !== undefined) {
       const uren = leesUren(door)
-      if (uren === null) return { text: tr('Gebruik: /tokensaver doorwerken (12 uur), /tokensaver doorwerken 6, of /tokensaver doorwerken uit.', 'Use: /tokensaver doorwerken (12 hours), /tokensaver doorwerken 6, or /tokensaver doorwerken uit.') }
+      if (uren === null) return { text: tr('Gebruik: /tokensaver doorwerken (12 uur), /tokensaver doorwerken 6, of /tokensaver doorwerken uit.', 'Use: /tokensaver keep-working (12 hours), /tokensaver keep-working 6, or /tokensaver keep-working off.') }
       try {
         const tot = uren === 0 ? 0 : (await $.clock.now()) + uren * 3_600_000
         await $.fs.write(await doorPad($), JSON.stringify({ tot }))
@@ -1754,7 +1818,7 @@ export const register: Register = on => {
               ? tr('Doorwerken staat uit in deze chat.', 'Keep working is off in this chat.')
               : tr(
                   `Doorwerken staat ${uren} uur aan in deze chat, tot ${om}. Opdrachten die alleen lezen gaan zonder vragen door, en na ${PAUZE / 60000} minuten stilte krijgt de chat een duwtje om verder te gaan. Uitzetten: /tokensaver doorwerken uit.`,
-                  `Keep working is on for ${uren} hours in this chat, until ${om}. Commands that only read go ahead without asking, and after ${PAUZE / 60000} minutes of silence the chat gets a nudge to go on. To turn it off: /tokensaver doorwerken uit.`,
+                  `Keep working is on for ${uren} hours in this chat, until ${om}. Commands that only read go ahead without asking, and after ${PAUZE / 60000} minutes of silence the chat gets a nudge to go on. To turn it off: /tokensaver keep-working off.`,
                 ),
         }
       } catch {
@@ -1764,13 +1828,13 @@ export const register: Register = on => {
     if (wens === 'instellingen') {
       const r = await openPaneel($).catch(() => null)
 
-      return { text: r?.isPlaced ? tr('De instellingen van tokensaver.ai staan open.', 'The tokensaver.ai settings are open.') : tr('Hier kan geen paneel open; gebruik /tokensaver hulpmodel ... en /tokensaver hulpdenken ...', 'No panel can open here; use /tokensaver hulpmodel ... and /tokensaver hulpdenken ...') }
+      return { text: r?.isPlaced ? tr('De instellingen van tokensaver.ai staan open.', 'The tokensaver.ai settings are open.') : tr('Hier kan geen paneel open; gebruik /tokensaver hulpmodel ... en /tokensaver hulpdenken ...', 'No panel can open here; use /tokensaver subagent-model ... and /tokensaver subagent-thinking ...') }
     }
     if (wens !== '' && wens !== 'aan' && wens !== 'uit' && !hulp && !denk)
       return {
         text: tr(
           'Gebruik: /tokensaver aan, /tokensaver uit, /tokensaver hulpmodel opus, sonnet of uit, /tokensaver hulpdenken laag, middel of uit, of /tokensaver instellingen',
-          'Use: /tokensaver on, /tokensaver off, /tokensaver hulpmodel opus, sonnet or uit, /tokensaver hulpdenken laag, middel or uit, or /tokensaver settings',
+          'Use: /tokensaver on, /tokensaver off, /tokensaver subagent-model opus, sonnet or off, /tokensaver subagent-thinking low, medium or off, or /tokensaver settings',
         ),
       }
     try {
@@ -2181,10 +2245,10 @@ export const register: Register = on => {
                       key="code"
                       label={tr('Code invoeren', 'Enter code')}
                       onPress={async () => {
-                        // the same as /tokensaver tegoed <code>: the command is put ready in the prompt, the code is pasted behind it
+                        // the same as /tokensaver credit <code> (tegoed in Dutch): the command is put ready in the prompt, the code is pasted behind it
                         await $.ui.close({ id: PANEEL }).catch(() => null)
-                        const f = await $.prompt.fill({ text: '/tokensaver tegoed ', mode: 'replace' }).catch(() => null)
-                        if (!f?.isFilled) $.ui.toast(tr('Typ /tokensaver tegoed en plak je code erachter.', 'Type /tokensaver tegoed and paste your code after it.'))
+                        const f = await $.prompt.fill({ text: tr('/tokensaver tegoed ', '/tokensaver credit '), mode: 'replace' }).catch(() => null)
+                        if (!f?.isFilled) $.ui.toast(tr('Typ /tokensaver tegoed en plak je code erachter.', 'Type /tokensaver credit and paste your code after it.'))
                       }}
                     />
                   </Box>
@@ -2391,7 +2455,7 @@ export const register: Register = on => {
                           `Conversion to your subscription ($${abo.prijsMaand} a month) is still being measured: ${Math.max(0, MIN_PUNTEN - (abo.p1 - abo.p0)).toFixed(1)} more percentage points of usage needed.`,
                         )
                     : tr('De prijs van je abonnement is niet bekend.', 'The price of your subscription is not known.')}{' '}
-                  {tr('Prijs aanpassen: /tokensaver abonnement 200.', 'Change the price: /tokensaver abonnement 200.')}
+                  {tr('Prijs aanpassen: /tokensaver abonnement 200.', 'Change the price: /tokensaver subscription 200.')}
                 </Text>
               )}
             </Box>,

@@ -1,6 +1,6 @@
 // What was really saved, per day and per part of the saver, and what that is worth in the money the person actually pays:
 // per token on the API, a share of the subscription's price on a subscription.
-import { isUur, prijs } from './geld'
+import { isKoud, isUur, prijs } from './geld'
 import type { Verbruik } from './geld'
 import type { Bron } from './instel'
 import { t } from './taal'
@@ -17,7 +17,8 @@ export const isDeel = (x: unknown): x is Deel => {
   return getal(d.vorigeIn) && getal(d.vorigeUit) && !!o && typeof o === 'object' && !Array.isArray(o) && Object.values(o).every(getal)
 }
 // The same sum as `stap` in geld.ts, for one part alone: what was left out since the previous request would have been written to the cache
-// in this one, what was left out before would have been read from it again, and output left out at the output price.
+// in this one, what was left out before would have been read from it again (written again when the cache was cold), and output left
+// out at the output price.
 export const deelStap = (d: Deel, draad: string, u: Verbruik, nuIn: number, nuUit: number): { deel: Deel; usd: number; tokens: number } => {
   const dIn = nuIn - d.vorigeIn
   const dUit = nuUit - d.vorigeUit
@@ -26,7 +27,9 @@ export const deelStap = (d: Deel, draad: string, u: Verbruik, nuIn: number, nuUi
   const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
   if (!p) return { deel, usd: 0, tokens: 0 }
 
-  return { deel, usd: (dIn * p[0] * (isUur(u, draad) ? 2 : 1.25) + stond * p[1] + dUit * p[2]) / 1e6, tokens: dIn + dUit }
+  const koud = isKoud(u)
+
+  return { deel, usd: ((dIn + (koud ? stond : 0)) * p[0] * (isUur(u, draad) ? 2 : 1.25) + (koud ? 0 : stond) * p[1] + dUit * p[2]) / 1e6, tokens: dIn + dUit }
 }
 export const deelSamengevat = (d: Deel, draad: string): Deel => ({ ...d, open: { ...d.open, [draad]: 0 } })
 
@@ -99,6 +102,7 @@ export const ONDERDELEN: readonly (readonly [string, string])[] = [
   ['begin', 'Eigen aanwijzingen van tokensaver (kosten)'],
   ['model', 'Goedkoper model voor hulpagents'],
   ['warm', 'Cache warmgehouden door een pauze'],
+  ['venster', 'Eerder samengevat (berekend)'],
   ['eerder', 'Eerder bespaard, niet per onderdeel'],
 ]
 /** A lower thinking level is not counted but estimated: its dollars stay out of every total. */

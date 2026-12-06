@@ -1,4 +1,4 @@
-// Doorwerken: a session the person set with /tokensaver doorwerken keeps going on its own. Two parts:
+// Doorwerken: a session the person set with /tokensaver doorwerken (keep-working in English) keeps going on its own. Two parts:
 // a call that only reads is let through where the engine would ask, and a chat that falls silent gets a nudge to go on.
 
 /** Tools that only read. */
@@ -48,7 +48,7 @@ export const onschuldig = (tool: string, input: unknown) => {
 export const leesUren = (s: string) => {
   const t = s.trim()
   if (t === '') return 12
-  if (t === 'uit') return 0
+  if (t === 'uit' || t === 'off') return 0
   const m = /^(\d{1,2})(?:\s*(?:u|uur))?$/.exec(t)
   const n = m ? Number(m[1]) : NaN
 
@@ -61,3 +61,7 @@ export const PAUZE = 10 * 60_000
 export const DUW =
   'tokensaver.ai, doorwerken staat aan: de gebruiker is er niet en wil dat je doorgaat. Ga verder met de taak waar je mee bezig was, zonder te vragen of je verder mag. ' +
   'Wacht je op een taak op de achtergrond, kijk dan kort hoe die ervoor staat en ga daarmee verder. Stop alleen voor iets dat schade kan doen of niet terug te draaien is; zeg dan wat je nodig hebt en wacht. Is de taak af, zeg dat in één zin.'
+/** The nudge for someone who has the plugin in English. */
+export const DUW_EN =
+  'tokensaver.ai, keep working is on: the user is away and wants you to go on. Carry on with the task you were doing, without asking whether you may go on. ' +
+  'If you are waiting for a background task, check briefly how it stands and go on from there. Stop only for something that can do harm or cannot be undone; then say what you need and wait. If the task is done, say so in one sentence.'

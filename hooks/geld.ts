@@ -25,8 +25,8 @@ export const prijs = (model: string, context: number): readonly [number, number,
   return k ? (PRIJS[k] as readonly [number, number, number]) : null
 }
 
-// Per model: requests, tokens kept out of a cache write (5 minutes and 1 hour), tokens kept out of a cache read
-// (counted once per request they would have been read again), output tokens, and the dollars those make.
+// Per model: requests, tokens kept out of a cache write (5 minutes and 1 hour; on a cold request also those left out before),
+// tokens kept out of a cache read (counted once per request they would have been read again), output tokens, and the dollars those make.
 export type Regel = { verzoeken: number; nieuw5: number; nieuw1: number; mee: number; uit: number; usd: number }
 export type Geld = {
   v: 1
@@ -44,6 +44,10 @@ export type Geld = {
   modelVerzoeken?: number
   /** Dollars of `usd` that come from the shorter tool list of each loop (spaar.ts lijstStap); like `modelUsd`, not in the rows. */
   lijstUsd?: number
+  /** Dollars of `usd` from compacting earlier (venster.ts), calculated; like `modelUsd`, not in the rows. Below 0 where it cost more. */
+  vensterUsd?: number
+  /** Per loop the context it would have had without the plugin's compaction window (venster.ts). */
+  schaduw?: Record<string, unknown>
 }
 export const leegGeld = (sinds: string, vorigeIn = 0, vorigeUit = 0): Geld => ({ v: 1, sinds, usd: 0, open: {}, vorigeIn, vorigeUit, onbekend: 0, model: {} })
 export const isGeld = (o: unknown): o is Geld => {
@@ -66,9 +70,17 @@ export type Verbruik = {
 export const isUur = (u: Verbruik, draad: string) =>
   u.ephemeral_1h_input_tokens || u.ephemeral_5m_input_tokens ? (u.ephemeral_1h_input_tokens ?? 0) >= (u.ephemeral_5m_input_tokens ?? 0) : draad === ''
 
+// A request that wrote its context to the cache anew (the cache had expired, or was new): little of it was read from the cache and
+// most was written. What the saver left out before would then have been written again too, at the write price.
+export const isKoud = (u: Verbruik) => {
+  const ctx = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
+
+  return ctx > 20_000 && u.cache_creation_input_tokens > ctx / 2 && u.cache_read_input_tokens < ctx / 4
+}
+
 // One answered request of one loop. `nuIn` and `nuUit` are this chat's counters now (without the saver minus with it).
 // What was saved since the previous request would have been written to the cache in this one; what was saved before
-// and is still left out would have been read from the cache again. A cold cache would have cost more: not counted.
+// and is still left out would have been read from the cache again, or written again when the cache was cold (isKoud).
 export const stap = (g: Geld, draad: string, u: Verbruik, nuIn: number, nuUit: number): Geld => {
   const dIn = nuIn - g.vorigeIn
   const dUit = nuUit - g.vorigeUit
@@ -77,9 +89,12 @@ export const stap = (g: Geld, draad: string, u: Verbruik, nuIn: number, nuUit: n
   const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
   const open = { ...g.open, [draad]: stond + dIn }
   if (!p) return { ...g, open, vorigeIn: nuIn, vorigeUit: nuUit, onbekend: g.onbekend + dIn }
-  const usd = (dIn * p[0] * (uur ? 2 : 1.25) + stond * p[1] + dUit * p[2]) / 1e6
+  const koud = isKoud(u)
+  const nieuw = dIn + (koud ? stond : 0)
+  const mee = koud ? 0 : stond
+  const usd = (nieuw * p[0] * (uur ? 2 : 1.25) + mee * p[1] + dUit * p[2]) / 1e6
   const r = g.model[u.model] ?? { verzoeken: 0, nieuw5: 0, nieuw1: 0, mee: 0, uit: 0, usd: 0 }
-  const regel = { verzoeken: r.verzoeken + 1, nieuw5: r.nieuw5 + (uur ? 0 : dIn), nieuw1: r.nieuw1 + (uur ? dIn : 0), mee: r.mee + stond, uit: r.uit + dUit, usd: r.usd + usd }
+  const regel = { verzoeken: r.verzoeken + 1, nieuw5: r.nieuw5 + (uur ? 0 : nieuw), nieuw1: r.nieuw1 + (uur ? nieuw : 0), mee: r.mee + mee, uit: r.uit + dUit, usd: r.usd + usd }
 
   return { ...g, usd: g.usd + usd, open, vorigeIn: nuIn, vorigeUit: nuUit, model: { ...g.model, [u.model]: regel } }
 }
@@ -89,6 +104,8 @@ export const samengevat = (g: Geld, draad: string): Geld => ({ ...g, open: { ...
 
 // Dollars counted apart from the rows: what each loop's shorter tool list saved in one request (below 0 when it cost more).
 export const erbij = (g: Geld, usd: number): Geld => (Number.isFinite(usd) && usd !== 0 ? { ...g, usd: g.usd + usd, lijstUsd: (g.lijstUsd ?? 0) + usd } : g)
+// Dollars counted apart from the rows: what compacting earlier saved or cost (venster.ts).
+export const vensterErbij = (g: Geld, usd: number): Geld => (Number.isFinite(usd) && usd !== 0 ? { ...g, usd: g.usd + usd, vensterUsd: (g.vensterUsd ?? 0) + usd } : g)
 
 // The same sum from the rows alone: what a check of the amount does.
 export const narekenen = (g: Geld): number =>
