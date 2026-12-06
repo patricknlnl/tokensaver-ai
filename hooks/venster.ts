@@ -98,15 +98,19 @@ export const metSchaduw = <G extends MetSchaduw>(g: G, draad: string, sch: Schad
   return { ...g, schaduw: sch ? { ...rest, [draad]: sch } : rest }
 }
 
-/** What the plugin keeps in TOKENSAVER_VENSTER next to the window it set: the window, the engine's own threshold before it, and the model
- * family it was read for (geld.ts trap). In this process and what it starts, so a reload or a new chat in it knows the window is the
- * plugin's; a window the person set has no such mark. */
-export type Merk = { venster: string; drempel: number; familie: number }
-export const merkTekst = (m: Merk) => `${m.venster}|${m.drempel}|${m.familie}`
+/** What the plugin keeps in TOKENSAVER_VENSTER next to the window it set: the window, the engine's own threshold before it (0: not
+ * known), the model family it was read for (geld.ts trap; 0: not known), and the person's own window it replaced, if any. In this process
+ * and what it starts, so a reload or a new chat in it knows the window is the plugin's, and the person's choice "leave it to Claude Code"
+ * can put back what was there; a window the person set has no such mark. */
+export type Merk = { venster: string; drempel: number; familie: number; was?: string }
+export const merkTekst = (m: Merk) => `${m.venster}|${m.drempel}|${m.familie}${m.was ? `|${m.was}` : ''}`
 export const leesMerk = (s: string | undefined): Merk | null => {
-  const [venster = '', d, f] = (s ?? '').split('|')
+  const [venster = '', d, f, was = ''] = (s ?? '').split('|')
   const drempel = Number(d)
   const familie = Number(f)
+  const isGoed = /^\d+$/.test(venster) && d !== '' && Number.isFinite(drempel) && drempel >= 0 && f !== '' && Number.isInteger(familie) && familie >= 0 && /^\d*$/.test(was)
 
-  return /^\d+$/.test(venster) && Number.isFinite(drempel) && drempel > 0 && Number.isInteger(familie) && familie > 0 ? { venster, drempel, familie } : null
+  return isGoed ? { venster, drempel, familie, ...(was ? { was } : {}) } : null
 }
+/** Whether what compacting earlier saves is counted for the plugin's window: only one that compacts before the engine's own threshold. */
+export const isTellend = (m: Merk) => m.familie > 0 && m.drempel > Number(m.venster)

@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren, SessionContextBreakdown } from 'claude-code'
 
 import type { Paneel, Stand } from '../types'
 import { DUW, DUW_EN, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwerk'
-import { codeVan, wensVan } from './opdracht'
+import { codeVan, vensterVan, wensVan } from './opdracht'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
 import { alleenHoofd, DENK_MIN, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
 import { PRIJSDATUM, dollar, erbij, isGeld, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
@@ -32,7 +32,10 @@ import { leesTerugkijk, terugKop, terugRegels, terugVoorbehoud } from './rapport
 import { modelZin, moetWeek, warmZin, weekZin } from './moment'
 import { inStukken, isWachten } from './wacht'
 import { kiesTaal, leesKeuze, ONDERDEEL_EN, TAAL_BESTAND, t as tr, taal, zetTaal } from './taal'
-import { leesMerk, merkTekst, metSchaduw, schaduwVan, vensterCompact, vensterStap } from './venster'
+import { isTellend, leesMerk, merkTekst, metSchaduw, schaduwVan, vensterCompact, vensterStap } from './venster'
+import type { Merk } from './venster'
+import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaat, isOud, laatsteDeel, LOG_DEEL, LOG_MAX_REGELS, logNaam, r6, soort as logSoort, tokensVan, toolRegel, verzoekRegel } from './logboek'
+import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
 import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 
@@ -84,6 +87,7 @@ const zet = async ($: EngineInterface, nieuw: boolean) => {
   uitNu = nieuw
   await update($, uit, () => nieuw)
   await ververs($).catch(() => false)
+  await zetVenster($).catch(() => undefined) // off puts back the compaction window there was without the plugin
 }
 // Saved = without the saver minus with it; both scripts keep the numbers (estimates) per chat and in total.
 const winst = async ($: EngineInterface, pad: string) => {
@@ -141,7 +145,7 @@ const meet = async ($: EngineInterface): Promise<Stand> => {
   const [chat, tot, g, t] = await Promise.all([van($, `-${await chatId($)}`), van($, ''), laadKas($), leesTotaal($)])
   return { chatIn: chat.in, chatUit: chat.uit, chatBeeld: chat.beeld, totIn: tot.in, totUit: tot.uit, totBeeld: tot.beeld, chatUsd: g.usd, totUsd: (t?.usd ?? 0) + g.usd - inTotaal, sinds: t?.sinds ?? g.sinds }
 }
-const getal = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '.')
+const getal = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, taal() === 'en' ? ',' : '.')
 const bedrag = (usd: number) => (usd < -0.004 ? tr(`${dollar(-usd)} extra kosten`, `${dollar(-usd)} extra cost`) : tr(`${dollar(Math.max(usd, 0))} bespaard`, `${dollar(Math.max(usd, 0))} saved`))
 const tokens = (n: number) => (n < 0 ? tr(`${getal(-n)} tokens meer`, `${getal(-n)} more tokens`) : tr(`${getal(n)} tokens minder`, `${getal(n)} fewer tokens`))
 const datum = (s: string) => s.replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$2-$1')
@@ -549,6 +553,7 @@ const warm = async ($: EngineInterface) => {
   const geschreven = u?.cache_creation_input_tokens ?? 0
   const isGelukt = gelezen > 0.5 * l.ctx && geschreven < 0.2 * l.ctx
   warmGedaan = isGelukt ? warmGedaan + 1 : 99 // read too little or wrote the chat: not again in this pause
+  await logRegel($, { k: 'warm', m: logSoort(l.model), ...tokensVan(u), usd: u ? r6(forkKost(l.model, u)) : 0, gelukt: isGelukt ? 1 : 0 })
   const regel = { t: new Date(nu).toISOString(), chat: await chatId($).catch(() => ''), ctx: l.ctx, model: l.model, gelezen, geschreven, uit: u?.output_tokens ?? 0, usdLezen: leesKost(l), isGelukt, keer: warmGedaan }
   const pad = `${await map($)}/LeanMap/warm.jsonl`
   await $.fs.write(pad, `${await $.fs.read(pad).catch(() => '')}${JSON.stringify(regel)}\n`).catch(() => undefined)
@@ -758,6 +763,7 @@ const tekst = (isUit: boolean) => (isUit ? tr('tokensaver.ai staat UIT (alle cha
 // Counts what shortening left out; calls wait for each other so no count is lost within this chat.
 let rij: Promise<unknown> = Promise.resolve()
 const tel = ($: EngineInterface, voor: number, na: number, soort: 'kort' | 'start' | 'beeld-tel' = 'kort') => {
+  void logRegel($, { k: 'bespaard', wat: soort, voor, na })
   rij = rij.then(async () => {
     const m = await map($)
     const id = (await $.session.id()).replace(/[^\w-]/g, '').slice(0, 40)
@@ -791,7 +797,7 @@ const compactKost = (draad: string, u: { input_tokens: number; output_tokens: nu
 }
 
 // One answered request: what the tokens left out were worth in it. Waits for the counts before it.
-const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
+const reken = ($: EngineInterface, draad: string, u: Verbruik, log?: { deel: LogDeel; kas: number }) => {
   rij = rij.then(async () => {
     const g = await laadKas($)
     const nu = await van($, `-${await chatId($)}`)
@@ -817,26 +823,31 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik) => {
     const sch = schaduwVan(kas, draad)
     const vroeg = sch ? vensterStap(sch, u, isUur(u, draad), drempelVoor(u.model)) : null
     if (vroeg) kas = metSchaduw(vensterErbij(kas, vroeg.usd), draad, vroeg.schaduw)
+    if (log) log.kas = kas.usd - g.usd // what the cash book added for this request: the log's check on the parts
     try {
       const bron = await spaarBron($)
       const dag = await vandaag($)
+      const boek = (naam: string, usd: number, tokens: number) => {
+        spaar = boekSpaar(spaar, dag, naam, bron, usd, tokens)
+        deelErbij(log?.deel, naam, usd, tokens)
+      }
       const d = await beginDelen($)
       const t = await tellers($)
       for (const [naam] of TELLERS) {
         const w = t[naam] ?? { in: 0, uit: 0 }
         const r = deelStap(d[naam] ?? leegDeel(w.in, w.uit), draad, u, w.in, w.uit)
         d[naam] = r.deel
-        spaar = boekSpaar(spaar, dag, naam, bron, r.usd, r.tokens)
+        boek(naam, r.usd, r.tokens)
       }
-      spaar = boekSpaar(spaar, dag, 'model', bron, (kas.modelUsd ?? 0) - modelVoor, 0)
+      boek('model', (kas.modelUsd ?? 0) - modelVoor, 0)
       const hoofd = zelfLager.get(draad)
       const duur = hoofd ? kosten(volNaam(hoofd), u) : null
       const echt = hoofd ? kosten(u.model, u) : null
-      if (duur !== null && echt !== null && duur > echt) spaar = boekSpaar(spaar, dag, GESCHAT_ZELF, bron, duur - echt, 0)
+      if (duur !== null && echt !== null && duur > echt) boek(GESCHAT_ZELF, duur - echt, 0)
       // a subagent off Fable while the main chat runs on Fable: what its tokens had cost on Fable left the Fable budget (calculated)
-      if (draad !== '' && /fable/.test(hoofdModelNu) && !/fable/.test(u.model)) spaar = boekSpaar(spaar, dag, GESCHAT_FABLE, bron, kosten('claude-fable-5-2', u) ?? 0, 0)
-      if (lijst) spaar = boekSpaar(spaar, dag, 'start', bron, lijst.usd, lijst.tokens)
-      if (vroeg) spaar = boekSpaar(spaar, dag, 'venster', bron, vroeg.usd, 0)
+      if (draad !== '' && /fable/.test(hoofdModelNu) && !/fable/.test(u.model)) boek(GESCHAT_FABLE, kosten('claude-fable-5-2', u) ?? 0, 0)
+      if (lijst) boek('start', lijst.usd, lijst.tokens)
+      if (vroeg) boek('venster', vroeg.usd, 0)
       spaarVuil = true
     } catch {
       // the day book never stands in the way of the cash book
@@ -1070,12 +1081,103 @@ const beeldLog = ($: EngineInterface, regel: Record<string, unknown>) => {
 
   return beeldRij
 }
+// The log book (logboek.ts): a line for every request, tool call, compaction, subagent start, turn, request of the plugin's own and
+// change of a setting, in LeanMap/logboek/<day>-<chat>-<part>.jsonl. Numbers and kinds only. Kept in memory and written at the end of
+// each turn of the main chat, every 10 seconds and when the session ends; `node logboek-rapport.mjs` reads it.
+let logRegels: string[] = []
+let logWeg = 0 // lines not kept because writing failed for too long
+let logRij: Promise<unknown> = Promise.resolve()
+let logDeel: { kop: string; n: number; tekst: string } | null = null // the part last written, so writing on need not read it back
+const logRegel = async ($: EngineInterface, regel: Record<string, unknown>) => {
+  try {
+    if (logRegels.length >= LOG_MAX_REGELS) {
+      logWeg++
+
+      return
+    }
+    logRegels.push(JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), ...regel }))
+  } catch {
+    // the log book never stands in the way of the work
+  }
+}
+const logMap = async ($: EngineInterface) => `${await map($)}/LeanMap/logboek`
+const bewaarLog = ($: EngineInterface) => {
+  logRij = logRij
+    .then(async () => {
+      if (logWeg > 0 && logRegels.length < LOG_MAX_REGELS) {
+        logRegels.push(JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), k: 'weg', n: logWeg }))
+        logWeg = 0
+      }
+      if (logRegels.length === 0) return
+      const m = await logMap($)
+      const dag = await vandaag($)
+      const chat = await chatId($)
+      const kop = logNaam(dag, chat, 0).slice(0, -'0.jsonl'.length)
+      let d = logDeel?.kop === kop ? logDeel : null
+      if (!d) {
+        const namen = (await $.fs.list(m).catch(() => [])).map(x => x.name)
+        const n = laatsteDeel(namen, dag, chat)
+        const tekst = await $.fs.read(`${m}/${logNaam(dag, chat, n)}`).catch(() => null)
+        // a part that is there but cannot be read is left as it is: the lines go in the next one
+        d = tekst === null && namen.includes(logNaam(dag, chat, n)) ? { kop, n: n + 1, tekst: '' } : { kop, n, tekst: tekst ?? '' }
+      }
+      for (;;) {
+        let tekst: string = d.tekst
+        let i = 0
+        while (i < logRegels.length && (tekst === '' || tekst.length + (logRegels[i] as string).length + 1 <= LOG_DEEL)) tekst += `${logRegels[i++] as string}\n`
+        if (i > 0) {
+          await $.fs.write(`${m}/${logNaam(dag, chat, d.n)}`, tekst)
+          logRegels = logRegels.slice(i) // lines that came in while writing stay
+          d = { kop, n: d.n, tekst }
+          logDeel = d
+        }
+        if (logRegels.length === 0) return
+        d = { kop, n: d.n + 1, tekst: '' } // this part is full
+        logDeel = d
+      }
+    })
+    .catch(() => undefined)
+
+  return logRij
+}
+const ruimLog = async ($: EngineInterface) => {
+  const m = await logMap($)
+  const dag = await vandaag($)
+  for (const x of await $.fs.list(m).catch(() => [])) if (x.kind === 'file' && isOud(x.name, dag)) await $.fs.remove(`${m}/${x.name}`).catch(() => undefined)
+}
+// The settings, logged again whenever one changed: the files in LeanMap, what is open (licence, credit), what switched itself off and
+// why, the compaction window as this process has it, and the version of the plugin.
+let instelGelogd = ''
+let versieNu = ''
+const logInstelling = async ($: EngineInterface) => {
+  const m = await map($)
+  const w: Record<string, string | null> = {}
+  const ruw = await Promise.all(INSTELLINGEN.map(n => $.fs.read(`${m}/LeanMap/${n}`).catch(() => null))) // together: a turn waits for one read, not thirteen
+  INSTELLINGEN.forEach((n, i) => {
+    w[n] = instelWaarde(ruw[i] ?? null)
+  })
+  if (versieNu === '') versieNu = logSoort(await eigenVersie($), 20)
+  const merk = (await $.env.get('TOKENSAVER_VENSTER').catch(() => undefined)) ?? ''
+  const o = {
+    versie: versieNu,
+    ...w,
+    open: [...(await openHier($).catch(() => new Set<string>()))].sort(),
+    vanzelf: Object.fromEntries(Object.entries(vanzelf.uit).map(([k, v]) => [logSoort(k, 20), logSoort(v?.reden, 12)])),
+    venster: instelWaarde((await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW').catch(() => undefined)) ?? null),
+    ...(/^[\d|]{1,40}$/.test(merk) ? { merk } : {}),
+  }
+  const tekst = JSON.stringify(o)
+  if (tekst === instelGelogd) return
+  instelGelogd = tekst
+  await logRegel($, { k: 'instelling', ...o })
+}
 const tekstGelezen = new Set<string>() // files this chat read or changed as text: a Read of them is never answered with images
 let beeldAanNu = false // the switch LeanMap/beeld, as read at the start and at each prompt
 let beeldKeuzeNu: '' | '1' | '2' = '' // which models: '1' Fable, '2' Fable and Opus
 let tekenend = 0
 const hulpModel = new Map<string, string>() // subagent -> the model its last request ran on
 const stappen = new Map<string, number>() // chat or subagent -> its number of requests so far
+const beurtBegin = new Map<string, number>() // chat or subagent -> its number of requests when its turn began
 const sporen = new Map<string, Spoor>() // chat or subagent -> its last request with a shell command (samen.ts)
 const alleenBeeld = new Set<string>() // files this chat read as images only: a change waits for a Read of the lines
 const BEWAARD = /LeanMap[\\/]+uit[\\/]+([\w-]{1,40})\.txt/g
@@ -1144,28 +1246,94 @@ const keekTerug = async ($: EngineInterface, naam: string) => {
 // as a file that Read gives back as images. LeanMap/compactvenster holds the window in tokens (100000 or more), or 0 for "leave it".
 // Without that file: 200,000 when reading as images and the memory file are on, and the person has not set a window themselves.
 // Before it sets the window it reads the engine's own threshold for the session's model: what compacting earlier saves is calculated
-// against it (venster.ts). TOKENSAVER_VENSTER keeps both for this process, so a reload or another chat in it knows the window is the plugin's.
+// against it (venster.ts). TOKENSAVER_VENSTER keeps both for this process, with the person's own window it replaced, so a reload or another
+// chat in it knows the window is the plugin's, and "leave it to Claude Code" or tokensaver off puts back what was there without it.
+const drempelNu = async ($: EngineInterface) => $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown?.autoCompactThreshold ?? null, () => null)
 const zetVenster = async ($: EngineInterface) => {
   const m = await map($)
   const bestand = await $.fs.read(`${m}/LeanMap/compactvenster`).catch(() => null)
   const gUit = (await $.fs.read(`${m}/LeanMap/geheugenuit`).catch(() => '')).trim() === '1'
+  const isUit = await lees($).catch(() => false)
   const eigen = await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
   const merk = leesMerk(await $.env.get('TOKENSAVER_VENSTER'))
   const ons = merk !== null && merk.venster === eigen ? merk : null
-  if (ons) standaard = { drempel: ons.drempel, familie: ons.familie }
-  const wil = kiesVenster(bestand, ons ? undefined : eigen, beeldAanNu && !gUit && !(await isVanzelfUit($, 'beeld')))
-  if (wil === null || wil === eigen) return
+  // the window without the plugin: the person's own, which the mark keeps while the plugin's window stands
+  const zelf = ons ? ons.was : eigen
+  standaard = ons && isTellend(ons) ? { drempel: ons.drempel, familie: ons.familie } : null
+  const wil = isUit ? null : kiesVenster(bestand, zelf, beeldAanNu && !gUit && !(await isVanzelfUit($, 'beeld')))
+  if (wil === null) {
+    if (!ons) return
+    const r = await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', zelf)
+    const gezet = !(r as { deny?: unknown }).deny
+    if (gezet) {
+      await $.env.set('TOKENSAVER_VENSTER', undefined)
+      standaard = null
+    }
+    await beeldLog($, { k: 'venster', venster: zelf ? Number(zelf) : 0, was: Number(eigen), gezet, terug: true, na: await drempelNu($) })
+
+    return
+  }
+  if (wil === eigen) return
   const b = ons ? undefined : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown, () => undefined)
   const grens = b?.isAutoCompactEnabled ? b.autoCompactThreshold : undefined
-  const drempel = ons ? ons.drempel : typeof grens === 'number' && Number.isFinite(grens) ? grens : null
+  const drempel = ons ? ons.drempel : typeof grens === 'number' && Number.isFinite(grens) && grens > 0 ? Math.round(grens) : 0
   const familie = ons ? ons.familie : b ? trap(b.model.toLowerCase()) : 0
   const r = await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', wil)
   const gezet = !(r as { deny?: unknown }).deny
-  // counted only for a window the plugin set that compacts before the engine's own threshold would
-  const nieuw = gezet && drempel !== null && drempel > Number(wil) && familie > 0 ? { venster: wil, drempel, familie } : null
-  standaard = nieuw && { drempel: nieuw.drempel, familie: nieuw.familie }
-  if (gezet) await $.env.set('TOKENSAVER_VENSTER', nieuw ? merkTekst(nieuw) : undefined)
-  await beeldLog($, { k: 'venster', venster: Number(wil), was: eigen ? Number(eigen) : 0, gezet, drempel, bron: ons ? 'merk' : (b?.autocompactSource ?? null), model: ons ? familie : (b?.model ?? null), telt: nieuw !== null })
+  const nieuw: Merk = { venster: wil, drempel, familie, ...(zelf ? { was: zelf } : {}) }
+  // counted only for a window the plugin set that compacts before the engine's own threshold would (venster.ts isTellend)
+  if (gezet) {
+    standaard = isTellend(nieuw) ? { drempel, familie } : null
+    await $.env.set('TOKENSAVER_VENSTER', merkTekst(nieuw))
+  }
+  // na: the threshold the engine reports right after, so the log shows whether the window took effect
+  await beeldLog($, { k: 'venster', venster: Number(wil), was: eigen ? Number(eigen) : 0, gezet, drempel: drempel || null, bron: ons ? 'merk' : (b?.autocompactSource ?? null), model: ons ? familie : (b?.model ?? null), telt: gezet && isTellend(nieuw), na: await drempelNu($) })
+}
+// The person's choice, from the panel or /tokensaver venster: kept in LeanMap/compactvenster ('' takes the file away: automatic) and put
+// to work in this process at once.
+const kiesVensterKeuze = async ($: EngineInterface, keuze: string) => {
+  const pad = `${await map($)}/LeanMap/compactvenster`
+  if (keuze === '') await $.fs.remove(pad).catch(() => undefined)
+  else await $.fs.write(pad, keuze)
+  await zetVenster($)
+}
+// The window as it stands: the person's choice ('' automatic, '0' Claude Code decides, or the tokens), whether the window in this process
+// is the plugin's, and the engine's own figures for this chat (what /context shows; measured by the engine, not by the plugin).
+type VensterStand = { keuze: string; isOns: boolean; b: SessionContextBreakdown | undefined }
+const vensterStand = async ($: EngineInterface): Promise<VensterStand> => {
+  const ruw = await $.fs.read(`${await map($)}/LeanMap/compactvenster`).catch(() => null)
+  const eigen = await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
+  const merk = leesMerk(await $.env.get('TOKENSAVER_VENSTER'))
+  const b = await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown, () => undefined)
+
+  return { keuze: ruw === null ? '' : (kiesVenster(ruw, undefined, false) ?? '0'), isOns: merk !== null && merk.venster === eigen, b }
+}
+const vensterNaam = (keuze: string) => (keuze === '' ? tr('automatisch', 'automatic') : keuze === '0' ? tr('Claude Code kiest', 'Claude Code decides') : getal(Number(keuze)))
+const vensterBron = (v: VensterStand) => {
+  const bron = v.b?.autocompactSource ?? ''
+  if (bron === 'env') return v.isOns ? tr('gezet door tokensaver.ai', 'set by tokensaver.ai') : tr('je eigen CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'your own CLAUDE_CODE_AUTO_COMPACT_WINDOW')
+  const namen: Record<string, [string, string]> = {
+    settings: ['je instellingen van Claude Code', 'your Claude Code settings'],
+    clientdata: ['je account', 'your account'],
+    experiment: ['een proef van Claude Code', 'a Claude Code experiment'],
+    'model-default': ['de standaard voor het model', 'the model default'],
+    'unknown-model': ['de standaard voor een onbekend model', 'the default for an unknown model'],
+    auto: ['de grens van het model', "the model's limit"],
+  }
+  const n = namen[bron]
+
+  return n ? tr(n[0], n[1]) : bron
+}
+const vensterNuTekst = (v: VensterStand) => {
+  const b = v.b
+  if (!b) return ''
+
+  return b.isAutoCompactEnabled && typeof b.autoCompactThreshold === 'number'
+    ? tr(
+        `Nu in deze chat: ${getal(b.totalTokens)} tokens; Claude Code vat samen bij ${getal(b.autoCompactThreshold)}; venster ${getal(b.rawMaxTokens)}, ${vensterBron(v)}.`,
+        `Now in this chat: ${getal(b.totalTokens)} tokens; Claude Code compacts at ${getal(b.autoCompactThreshold)}; window ${getal(b.rawMaxTokens)}, ${vensterBron(v)}.`,
+      )
+    : tr(`Nu in deze chat: ${getal(b.totalTokens)} tokens; automatisch samenvatten staat uit in Claude Code.`, `Now in this chat: ${getal(b.totalTokens)} tokens; auto-compact is off in Claude Code.`)
 }
 export const register: Register = on => {
   mapNu = undefined
@@ -1232,10 +1400,15 @@ export const register: Register = on => {
     if (e.trigger === 'precompute') {
       const k = r.skip === undefined && r.usage ? compactKost(draad, r.usage) : null
       if (k !== null) wachtKost.set(draad, k)
+      if (r.skip === undefined) await logRegel($, { k: 'compact', d: draadNaam(e.agentId), trigger: 'precompute', ...tokensVan(r.usage), usd: k === null ? null : r6(k) })
 
       return r
     }
-    if (r.skip !== undefined) return r
+    if (r.skip !== undefined) {
+      await logRegel($, { k: 'compact', d: draadNaam(e.agentId), trigger: logSoort(e.trigger, 20), overgeslagen: 1 })
+
+      return r
+    }
     uitGezien.delete(draad) // after compacting the earlier outputs are gone from the chat
     // so are the tools a ToolSearch loaded; the engine's notes come again, shortened again, and count again
     lijsten.get(draad)?.geladen.clear()
@@ -1254,6 +1427,16 @@ export const register: Register = on => {
         g = metSchaduw(vensterErbij(g, v.usd), draad, v.schaduw)
         kas = g
         vuil = true
+        await logRegel($, {
+          k: 'compact',
+          d: draadNaam(e.agentId),
+          trigger: logSoort(e.trigger, 20),
+          ...tokensVan(r.usage),
+          usd: kost === null ? null : r6(kost),
+          ...(voor !== null ? { voor } : {}),
+          ...(typeof r.tokensAfter === 'number' ? { na: r.tokensAfter } : {}),
+          ...(v.usd !== 0 ? { venster: r6(v.usd) } : {}),
+        })
         if (v.usd !== 0)
           try {
             spaar = boekSpaar(spaar, await vandaag($), 'venster', await spaarBron($), v.usd, 0)
@@ -1277,9 +1460,12 @@ export const register: Register = on => {
     const lager = g !== '' && (DENK[e.effort as string] ?? 0) > (DENK[g] ?? 9)
     if (lager) reden('hulpdenken', 0)
     const gestuurd: unknown = lager ? g : e.effort
-    const verstuurd = e.agentId === undefined ? await $.clock.now().catch(() => -1) : -1
+    const begon = await $.clock.now().catch(() => -1)
+    const verstuurd = e.agentId === undefined ? begon : -1
     const r = yield* next(lager ? { ...e, effort: g as 'low' | 'medium' } : e)
-    if (r?.usage) await reken($, e.agentId ?? '', r.usage).catch(() => undefined)
+    const klaar = r?.usage && begon >= 0 ? await $.clock.now().catch(() => -1) : -1
+    const logVerzoek = { deel: {} as LogDeel, kas: 0 }
+    if (r?.usage) await reken($, e.agentId ?? '', r.usage, logVerzoek).catch(() => undefined)
     if (r?.usage && e.agentId === undefined) hoofdModelNu = r.usage.model
     if (r?.usage && e.agentId !== undefined) hulpModel.set(e.agentId, r.usage.model)
     if (r?.usage && e.agentId === undefined && verstuurd >= 0) {
@@ -1287,6 +1473,7 @@ export const register: Register = on => {
         try {
           const won = gered(r.usage, warmSinds, verstuurd)
           spaar = boekSpaar(spaar, await vandaag($), 'warm', await spaarBron($), won, 0)
+          deelErbij(logVerzoek.deel, 'warm', won, 0)
           spaarVuil = true
           // shown at the moment itself, only when the pause was really saved
           if (won > 0) $.ui.log(warmZin(won, warmKost, verstuurd - warmSinds))
@@ -1304,16 +1491,40 @@ export const register: Register = on => {
         // sent at low where high or above was asked: an estimate, kept apart from what is counted
         if (lager && g === 'low' && (DENK[e.effort as string] ?? 0) >= 3) {
           spaar = boekSpaar(spaar, await vandaag($), GESCHAT, await spaarBron($), denkGeschat(r.usage), 0)
+          deelErbij(logVerzoek.deel, GESCHAT, denkGeschat(r.usage), 0)
           spaarVuil = true
         }
       } catch {
         // counting never stands in the way of the answer
       }
+    if (r?.usage)
+      try {
+        await logRegel(
+          $,
+          verzoekRegel({
+            draad: draadNaam(e.agentId),
+            u: r.usage,
+            usd: kosten(r.usage.model, r.usage),
+            ms: klaar >= 0 ? klaar - begon : -1,
+            n: stappen.get(e.agentId ?? '') ?? 0,
+            deel: logVerzoek.deel,
+            kas: logVerzoek.kas,
+            effort: gestuurd,
+            lager,
+            stop: r.stopReason,
+            tools: r.toolUses?.length,
+          }),
+        )
+      } catch {
+        // the log book never stands in the way of the answer
+      }
 
     return r
   })
-  on('turn.start', ($, e, next) => {
+  on('turn.start', async ($, e, next) => {
+    beurtBegin.set(e.agentId ?? '', stappen.get(e.agentId ?? '') ?? 0)
     if (e.agentId === undefined) {
+      await logInstelling($).catch(() => undefined) // a setting changed between turns is in the log before the requests it applies to
       bezig = true
       warmGedaan = 0
       stopWarm()
@@ -1395,6 +1606,50 @@ export const register: Register = on => {
     return n === t ? r : { ...r, text: n }
   }).catch(($, e, next) => next(e))
 
+  // Every tool call. The first of the tool.call hooks, so the outermost: the log book sees what the others made of the result.
+  on('tool.call', async ($, e, next) => {
+    const begon = await $.clock.now().catch(() => -1)
+    const uitkomst = await (async () => {
+      // any tool that names a kept output (a read, the map, a search in it): the AI needed something of what was left out
+      if (bewaard.size > 0)
+        try {
+          for (const m of JSON.stringify(e).matchAll(BEWAARD)) await keekTerug($, m[1] as string)
+        } catch {
+          // counting never stands in the way of the tool
+        }
+      const doel = (e as unknown as { file_path?: unknown }).file_path
+      if (typeof doel === 'string') {
+        const k = padSleutel(doel)
+        const isWijziging = e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit'
+        if (isWijziging && !alleenBeeld.has(k)) tekstGelezen.add(k)
+        if (alleenBeeld.has(k) && e.tool === 'Read') {
+          alleenBeeld.delete(k) // read as text after all: that image saved less or nothing
+          tekstGelezen.add(k)
+          void beeldLog($, { k: 'terug', ...padMerk(doel), hulp: e.agentId !== undefined })
+          await telSchade($, 'beeld', 0, 1).catch(() => undefined)
+        } else if (alleenBeeld.has(k) && isWijziging) {
+          void beeldLog($, { k: 'rem', ...padMerk(doel), tool: e.tool, hulp: e.agentId !== undefined })
+
+          return { deny: EERST_LEZEN(doel) }
+        }
+      }
+      const ran = await next(e)
+      if (!los.size || !e.tool.startsWith('mcp__') || ran.deny !== undefined) return ran
+      const uit = await geef($, e.agentId ?? '', v => e.tool.startsWith(v))
+
+      return uit.length ? { ...ran, context: [...(ran.context ?? []), ...uit] } : ran
+    })()
+    // the log book: the size of the input and of what the model reads of it. Nothing here throws, so the tool never runs twice.
+    try {
+      const klaar = begon >= 0 ? await $.clock.now() : -1
+      await logRegel($, toolRegel({ draad: draadNaam(e.agentId), tool: e.tool, ms: klaar >= 0 ? klaar - begon : -1, invoer: invoerMaat(e), ran: uitkomst }))
+    } catch {
+      // the log book never stands in the way of the tool
+    }
+
+    return uitkomst
+  }).catch(($, e, next) => next(e))
+
   // The instructions of a tool server arrive together with its tools, or with the first call of one.
   on('tool.call', { tool: 'ToolSearch' }, async ($, e, next) => {
     const q = langeNamen(e.query)
@@ -1407,66 +1662,62 @@ export const register: Register = on => {
 
     return uit.length ? { ...ran, context: [...(ran.context ?? []), ...uit] } : ran
   }).catch(($, e, next) => next(e))
-  on('tool.call', async ($, e, next) => {
-    // any tool that names a kept output (a read, the map, a search in it): the AI needed something of what was left out
-    if (bewaard.size > 0)
-      try {
-        for (const m of JSON.stringify(e).matchAll(BEWAARD)) await keekTerug($, m[1] as string)
-      } catch {
-        // counting never stands in the way of the tool
-      }
-    const doel = (e as unknown as { file_path?: unknown }).file_path
-    if (typeof doel === 'string') {
-      const k = padSleutel(doel)
-      const isWijziging = e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit'
-      if (isWijziging && !alleenBeeld.has(k)) tekstGelezen.add(k)
-      if (alleenBeeld.has(k) && e.tool === 'Read') {
-        alleenBeeld.delete(k) // read as text after all: that image saved less or nothing
-        tekstGelezen.add(k)
-        void beeldLog($, { k: 'terug', ...padMerk(doel), hulp: e.agentId !== undefined })
-        await telSchade($, 'beeld', 0, 1).catch(() => undefined)
-      } else if (alleenBeeld.has(k) && isWijziging) {
-        void beeldLog($, { k: 'rem', ...padMerk(doel), tool: e.tool, hulp: e.agentId !== undefined })
-
-        return { deny: EERST_LEZEN(doel) }
-      }
-    }
-    const ran = await next(e)
-    if (!los.size || !e.tool.startsWith('mcp__') || ran.deny !== undefined) return ran
-    const uit = await geef($, e.agentId ?? '', v => e.tool.startsWith(v))
-
-    return uit.length ? { ...ran, context: [...(ran.context ?? []), ...uit] } : ran
-  }).catch(($, e, next) => next(e))
 
   // Agents of one kind started together: the first writes the cache, the others follow a few seconds later and read it.
   const starts = new Map<string, { eerste: number; laatst: number }>()
   on('agent.spawn', async ($, e, next) => {
-    if (e.fork || e.subagentType === 'fork' || e.isTeammate) {
-      const r = await next(e)
-      if (r.agentId) vrij.add(r.agentId)
+    const gestart = await (async () => {
+      if (e.fork || e.subagentType === 'fork' || e.isTeammate) {
+        const r = await next(e)
+        if (r.agentId) vrij.add(r.agentId)
+
+        return r
+      }
+      if (e.resume || (await lees($))) return next(e)
+      // Asked on a dearer model than the limit: it runs on the limit. A model the list does not know is left alone.
+      const grens = e.isTeammate ? '' : await leesGrens($)
+      const gevraagd = e.model ?? e.parentModel
+      const lager = grens !== '' && trap(gevraagd) > trap(grens)
+      const model = lager ? grens : gevraagd
+      const ms = wachtTijd(starts, `${e.subagentType}|${model}|${e.workflow ? 'w' : ''}`, await $.clock.now())
+      if (ms > 0) await $.clock.sleep(ms, { signal: next.signal })
+      if (!lager) {
+        const r = await next(e)
+        // the AI itself asked a cheaper model than the main chat's while handing work off is on: an estimate in the day book
+        if (r.agentId && e.model && e.parentModel && trap(e.model) > 0 && trap(e.model) < trap(e.parentModel) && (await leesBesteedUit($)) !== '') zelfLager.set(r.agentId, e.parentModel)
+
+        return r
+      }
+      const r = await next({ ...e, model: grens })
+      if (r.agentId) verlaagd.set(r.agentId, gevraagd)
+      reden(`hulpmodel ${trap(gevraagd)}>${trap(grens)}`, 0)
 
       return r
+    })()
+    // the log book: every subagent that starts, from which loop, of which kind, on which model. Nothing here throws.
+    try {
+      if (gestart.agentId)
+        await logRegel($, {
+          k: 'hulpagent',
+          d: draadNaam(gestart.agentId),
+          van: draadNaam(e.parentAgentId),
+          type: logSoort(e.subagentType),
+          gevraagd: e.model ? logSoort(e.model) : '',
+          hoofd: logSoort(e.parentModel),
+          m: logSoort(gestart.model),
+          brief: typeof e.prompt === 'string' ? e.prompt.length : 0,
+          ...(verlaagd.has(gestart.agentId) ? { lager: 1 } : {}),
+          ...(e.fork || e.subagentType === 'fork' ? { vork: 1 } : {}),
+          ...(e.resume ? { hervat: 1 } : {}),
+          ...(e.isTeammate ? { team: 1 } : {}),
+          ...(e.workflow ? { workflow: 1 } : {}),
+          ...(e.background ? { achtergrond: 1 } : {}),
+        })
+    } catch {
+      // the log book never stands in the way of the subagent
     }
-    if (e.resume || (await lees($))) return next(e)
-    // Asked on a dearer model than the limit: it runs on the limit. A model the list does not know is left alone.
-    const grens = e.isTeammate ? '' : await leesGrens($)
-    const gevraagd = e.model ?? e.parentModel
-    const lager = grens !== '' && trap(gevraagd) > trap(grens)
-    const model = lager ? grens : gevraagd
-    const ms = wachtTijd(starts, `${e.subagentType}|${model}|${e.workflow ? 'w' : ''}`, await $.clock.now())
-    if (ms > 0) await $.clock.sleep(ms, { signal: next.signal })
-    if (!lager) {
-      const r = await next(e)
-      // the AI itself asked a cheaper model than the main chat's while handing work off is on: an estimate in the day book
-      if (r.agentId && e.model && e.parentModel && trap(e.model) > 0 && trap(e.model) < trap(e.parentModel) && (await leesBesteedUit($)) !== '') zelfLager.set(r.agentId, e.parentModel)
 
-      return r
-    }
-    const r = await next({ ...e, model: grens })
-    if (r.agentId) verlaagd.set(r.agentId, gevraagd)
-    reden(`hulpmodel ${trap(gevraagd)}>${trap(grens)}`, 0)
-
-    return r
+    return gestart
   }).catch(($, e, next) => next(e))
 
   // More per request (samen.ts): after a row of requests with one reading command each, one line to take the next reads together.
@@ -1699,19 +1950,22 @@ export const register: Register = on => {
       name: 'tokensaver',
       description: tr('tokensaver.ai aan of uit', 'tokensaver.ai on or off'),
       argumentHint: tr(
-        '[aan|uit|hulpmodel opus|hulpmodel sonnet|hulpmodel uit|hulpdenken laag|hulpdenken middel|hulpdenken uit|instellingen|abonnement <prijs per maand>|tegoed <code>]',
-        '[on|off|subagent-model opus|subagent-model sonnet|subagent-model off|subagent-thinking low|subagent-thinking medium|subagent-thinking off|settings|subscription <price per month>|credit <code>]',
+        '[aan|uit|hulpmodel opus|hulpmodel sonnet|hulpmodel uit|hulpdenken laag|hulpdenken middel|hulpdenken uit|venster <tokens>|venster auto|venster uit|instellingen|abonnement <prijs per maand>|tegoed <code>]',
+        '[on|off|subagent-model opus|subagent-model sonnet|subagent-model off|subagent-thinking low|subagent-thinking medium|subagent-thinking off|window <tokens>|window auto|window off|settings|subscription <price per month>|credit <code>]',
       ),
       immediate: true,
     })
     beeldAanNu = await leesBeeld($)
     if (beeldAanNu && !(await isVanzelfUit($, 'beeld'))) await $.tool.register({ name: BEELD_NAAM, description: BEELD_TEKST, inputSchema: BEELD_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
     const nu = await leesVers($)
-    if (!nu) void zetVenster($).catch(() => undefined) // not awaited: the start of a session does not wait for it
+    void zetVenster($).catch(() => undefined) // not awaited: the start of a session does not wait for it; off puts back the window there was
     await update($, uit, () => nu)
     await ververs($).catch(() => false)
     await beginDelen($).catch(() => undefined)
     await kijkVanzelf($).catch(() => undefined)
+    void ruimLog($).catch(() => undefined)
+    await logRegel($, { k: 'start', surface: logSoort(e.surface ?? '', 20), interactief: e.isInteractive ? 1 : 0 })
+    await logInstelling($).catch(() => undefined)
     void eersteStart($).catch(() => undefined)
     void vraagWelkom($).catch(() => undefined)
     void perVerzoekBij($).catch(() => undefined)
@@ -1726,10 +1980,20 @@ export const register: Register = on => {
       await laadVanzelf($).catch(() => undefined)
       await leesTaal($).catch(() => undefined)
       const later = await leesVers($)
-      if (later !== (await read($, uit))) await update($, uit, () => later)
+      if (later !== (await read($, uit))) {
+        await update($, uit, () => later)
+        await zetVenster($).catch(() => undefined) // switched in another chat: this process's compaction window follows
+      }
       await misschienDenk($).catch(() => undefined)
       await misschien($).catch(() => undefined)
+      await bewaarLog($) // the settings are logged at the start of each turn of the main chat, before the requests they apply to
     })
+
+    return next(e)
+  })
+  // What is still in memory of the log book goes to disk when the session ends (at most 2 seconds).
+  on('session.end', async ($, e, next) => {
+    await Promise.race([bewaarLog($), $.clock.sleep(2000).catch(() => undefined)])
 
     return next(e)
   })
@@ -1825,6 +2089,26 @@ export const register: Register = on => {
         return { text: tr('Omzetten is niet gelukt.', 'The change did not work.') }
       }
     }
+    // the compaction window: /tokensaver venster shows it, with a number, auto or uit (off) it is set
+    const vensterWens = /^venster(?: (.+))?$/.exec(wens)
+    if (vensterWens) {
+      const keuze = vensterWens[1] === undefined ? undefined : vensterVan(vensterWens[1])
+      if (keuze === null)
+        return {
+          text: tr(
+            'Gebruik: /tokensaver venster 200000 (of 300k), /tokensaver venster auto, of /tokensaver venster uit (dan kiest Claude Code zelf). Van 100000 tot 1000000.',
+            'Use: /tokensaver window 200000 (or 300k), /tokensaver window auto, or /tokensaver window off (then Claude Code decides). From 100000 to 1000000.',
+          ),
+        }
+      try {
+        if (keuze !== undefined) await kiesVensterKeuze($, keuze)
+      } catch {
+        return { text: tr('Omzetten is niet gelukt.', 'The change did not work.') }
+      }
+      const v = await vensterStand($)
+
+      return { text: `${tr(`Samenvatten (autocompact): ${vensterNaam(v.keuze)}${(await lees($)) ? ' (tokensaver staat uit: Claude Code kiest)' : ''}.`, `Compacting (autocompact): ${vensterNaam(v.keuze)}${(await lees($)) ? ' (tokensaver is off: Claude Code decides)' : ''}.`)} ${vensterNuTekst(v)}`.trim() }
+    }
     if (wens === 'instellingen') {
       const r = await openPaneel($).catch(() => null)
 
@@ -1833,8 +2117,8 @@ export const register: Register = on => {
     if (wens !== '' && wens !== 'aan' && wens !== 'uit' && !hulp && !denk)
       return {
         text: tr(
-          'Gebruik: /tokensaver aan, /tokensaver uit, /tokensaver hulpmodel opus, sonnet of uit, /tokensaver hulpdenken laag, middel of uit, of /tokensaver instellingen',
-          'Use: /tokensaver on, /tokensaver off, /tokensaver subagent-model opus, sonnet or off, /tokensaver subagent-thinking low, medium or off, or /tokensaver settings',
+          'Gebruik: /tokensaver aan, /tokensaver uit, /tokensaver hulpmodel opus, sonnet of uit, /tokensaver hulpdenken laag, middel of uit, /tokensaver venster 200000, auto of uit, of /tokensaver instellingen',
+          'Use: /tokensaver on, /tokensaver off, /tokensaver subagent-model opus, sonnet or off, /tokensaver subagent-thinking low, medium or off, /tokensaver window 200000, auto or off, or /tokensaver settings',
         ),
       }
     try {
@@ -1869,6 +2153,12 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
+    try {
+      const b = e.agentId ? null : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown ?? null, () => null)
+      await logRegel($, beurtRegel({ draad: draadNaam(e.agentId), ms: e.durationMs, reden: e.reason, verzoeken: (stappen.get(e.agentId ?? '') ?? 0) - (beurtBegin.get(e.agentId ?? '') ?? 0), b }))
+    } catch {
+      // the log book never stands in the way of the answer
+    }
     if (!e.agentId) {
       bezig = false
       await bewaarKas($)
@@ -1885,6 +2175,7 @@ export const register: Register = on => {
       await misschien($).catch(() => undefined)
       await planWarm($).catch(() => undefined)
       if (e.reason === 'answer' && !e.isAborted) await planDuw($).catch(() => undefined)
+      await bewaarLog($)
     }
     if (!e.agentId && (await ververs($))) $.ui.log(`tokensaver.ai: ${cijfers(await read($, stand))}`)
 
@@ -1934,6 +2225,7 @@ export const register: Register = on => {
     const isEenControle = await leesEenControle($)
     const beeldNu = await leesBeeldKeuze($)
     const magBeeld = await magHier($, 'beeld')
+    const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
     const nu = { hulpmodel: (await leesGrens($)) as '' | 'opus' | 'sonnet', hulpdenken: (await leesDenk($)) as '' | 'medium' | 'low' }
     const x = beeld(voegSamen(await leesBoek($), teller), await vandaag($))
     const sb = spaarBeeld(voegSpaar(await toonSpaar($), spaar), await vandaag($))
@@ -2349,6 +2641,37 @@ export const register: Register = on => {
             </Text>,
             'beeld',
           )}
+          {vs &&
+            kaartje(
+              tr(`Samenvatten (autocompact): ${isUit ? 'Claude Code kiest (tokensaver staat uit)' : vensterNaam(vs.keuze)}`, `Compacting (autocompact): ${isUit ? 'Claude Code decides (tokensaver is off)' : vensterNaam(vs.keuze)}`),
+              <Box flexDirection="column">
+                <Box>
+                  {['', '150000', '200000', '300000', '0'].map(w => (
+                    <Button
+                      key={`venster-${w || 'auto'}`}
+                      {...optie(vs.keuze === w, vensterNaam(w))}
+                      onPress={async () => {
+                        try {
+                          await kiesVensterKeuze($, w)
+                        } catch {
+                          $.ui.toast(tr('Omzetten is niet gelukt.', 'The change did not work.'))
+                        }
+                        await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                      }}
+                    />
+                  ))}
+                </Box>
+                {!['', '150000', '200000', '300000', '0'].includes(vs.keuze) && <Text>{tr(`Eigen getal: ${getal(Number(vs.keuze))}`, `Own number: ${getal(Number(vs.keuze))}`)}</Text>}
+                <Text dimColor>{vensterNuTekst(vs)}</Text>
+              </Box>,
+              <Text dimColor>
+                {tr(
+                  "Wordt de chat zo groot, dan vat Claude Code hem samen. Een kleiner venster vat eerder samen: elk verzoek leest dan minder tokens opnieuw en kost minder, maar Claude onthoudt minder letterlijk. Met beeld aan blijft het stuk van voor het samenvatten als bestand leesbaar. Automatisch: 200.000 als beeld en het geheugenbestand aan staan, anders kiest Claude Code. Een ander getal: /tokensaver venster 250000. Wat eerder samenvatten bespaart, telt de plugin alleen als zijn venster eerder samenvat dan Claude Code zelf zou doen, berekend tegen de grens die Claude Code had (bij 'Eerder samengevat'). De regel 'Nu in deze chat' geeft de cijfers van Claude Code zelf.",
+                  "When the chat gets this big, Claude Code summarizes it. A smaller window summarizes sooner: each request then reads fewer tokens again and costs less, but Claude remembers less word for word. With image on, the stretch before the summary stays readable as a file. Automatic: 200,000 when image and the memory file are on, otherwise Claude Code decides. Another number: /tokensaver window 250000. What summarizing sooner saves is only counted when the plugin's window summarizes before Claude Code itself would, calculated against the limit Claude Code had (under 'Compacted earlier'). The line 'Now in this chat' gives Claude Code's own figures.",
+                )}
+              </Text>,
+              'venster',
+            )}
           {groep(tr('Hulpagents', 'Subagents'))}
           {kaartje(
             tr(
@@ -2721,6 +3044,10 @@ export const register: Register = on => {
               let advies = null
               try {
                 const r = await $.model.complete({ model: 'sonnet', prompt: vraag(x, nu), maxTokens: 600, timeoutMs: 40000 })
+                if (r.isAnswered) {
+                  const usd = r.usage && r.model ? kosten(volNaam(r.model), { model: volNaam(r.model), ...r.usage }) : null
+                  await logRegel($, { k: 'eigen', wat: 'advies', m: logSoort(r.model), ...tokensVan(r.usage), usd: usd === null ? null : r6(usd) })
+                }
                 if (r.isAnswered) advies = leesAdvies(r.text)
               } catch {
                 advies = null

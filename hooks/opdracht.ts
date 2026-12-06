@@ -10,6 +10,7 @@ const EERSTE: [RegExp, string][] = [
   [/^subscription\b/, 'abonnement'],
   [/^credit\b/, 'tegoed'],
   [/^keep[- ]?working\b/, 'doorwerken'],
+  [/^window\b/, 'venster'],
 ]
 const TWEEDE: Record<string, string> = { off: 'uit', low: 'laag', medium: 'middel' }
 
@@ -21,7 +22,7 @@ export const wensVan = (args: string) => {
       w = w.replace(re, nl)
       break
     }
-  const m = /^(hulpmodel|hulpdenken|doorwerken) (off|low|medium)$/.exec(w)
+  const m = /^(hulpmodel|hulpdenken|doorwerken|venster) (off|low|medium)$/.exec(w)
   if (m) w = `${m[1]} ${TWEEDE[m[2] as string]}`
 
   return w.replace(/^doorwerken (\d{1,2}) ?(?:h|hrs?|hours?)$/, 'doorwerken $1')
@@ -29,3 +30,17 @@ export const wensVan = (args: string) => {
 
 /** The code behind /tokensaver credit or /tokensaver tegoed, as typed: codes are case-sensitive. */
 export const codeVan = (args: string) => args.trim().replace(/^(?:tegoed|credit)\b\s*/i, '')
+
+/** The compaction window of /tokensaver venster (window): what goes in LeanMap/compactvenster. '' for automatic (no file: the plugin's
+ * own choice), '0' to leave it to Claude Code, or a number of tokens from 100,000 to 1,000,000 (300000, 300.000, 300,000 or 300k).
+ * null for anything else. */
+export const vensterVan = (w: string): string | null => {
+  const x = w.trim().toLowerCase()
+  if (/^(auto|automatisch|automatic)$/.test(x)) return ''
+  if (/^(uit|off|0)$/.test(x)) return '0'
+  const m = /^(\d+)\s*(k)?$/.exec(/^\d{1,3}(?:[.,]\d{3})+$/.test(x) ? x.replace(/[.,]/g, '') : x)
+  if (!m) return null
+  const n = Number(m[1]) * (m[2] ? 1000 : 1)
+
+  return n >= 100_000 && n <= 1_000_000 ? String(n) : null
+}
