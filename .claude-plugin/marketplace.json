@@ -1,0 +1,13 @@
+{
+  "name": "tokensaver-ai",
+  "owner": {
+    "name": "tokensaver.ai"
+  },
+  "plugins": [
+    {
+      "name": "tokensaver-ai",
+      "source": "./",
+      "description": "tokensaver.ai: fewer tokens for browsing, long files, earlier chats and command output."
+    }
+  ]
+}

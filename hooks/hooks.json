@@ -1,0 +1,8 @@
+{
+  "modules": ["./register.tsx"],
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/kaart-hook.mjs\"", "timeout": 5 }] }],
+    "SubagentStart": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/kaart-hook.mjs\"", "timeout": 5 }] }],
+    "PreToolUse": [{ "matcher": "Read|Grep|Skill", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/kaart-hook.mjs\"", "timeout": 5 }] }]
+  }
+}

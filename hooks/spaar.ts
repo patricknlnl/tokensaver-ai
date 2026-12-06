@@ -1,0 +1,211 @@
+// What was really saved, per day and per part of the saver, and what that is worth in the money the person actually pays:
+// per token on the API, a share of the subscription's price on a subscription.
+import { prijs } from './geld'
+import type { Verbruik } from './geld'
+import type { Bron } from './instel'
+import { t } from './taal'
+
+/** One part's counters in one chat: tokens left out (without the saver minus with it) at the last request, and what is still left out per loop. */
+export type Deel = { vorigeIn: number; vorigeUit: number; open: Record<string, number> }
+export const leegDeel = (nuIn = 0, nuUit = 0): Deel => ({ vorigeIn: nuIn, vorigeUit: nuUit, open: {} })
+const getal = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+export const isDeel = (x: unknown): x is Deel => {
+  if (!x || typeof x !== 'object') return false
+  const d = x as Record<string, unknown>
+  const o = d.open as Record<string, unknown> | null
+
+  return getal(d.vorigeIn) && getal(d.vorigeUit) && !!o && typeof o === 'object' && !Array.isArray(o) && Object.values(o).every(getal)
+}
+// The same sum as `stap` in geld.ts, for one part alone: what was left out since the previous request would have been written to the cache
+// in this one, what was left out before would have been read from it again, and output left out at the output price.
+export const deelStap = (d: Deel, draad: string, u: Verbruik, nuIn: number, nuUit: number): { deel: Deel; usd: number; tokens: number } => {
+  const dIn = nuIn - d.vorigeIn
+  const dUit = nuUit - d.vorigeUit
+  const stond = d.open[draad] ?? 0
+  const deel: Deel = { vorigeIn: nuIn, vorigeUit: nuUit, open: { ...d.open, [draad]: stond + dIn } }
+  const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
+  if (!p) return { deel, usd: 0, tokens: 0 }
+  const uur = u.ephemeral_1h_input_tokens || u.ephemeral_5m_input_tokens ? (u.ephemeral_1h_input_tokens ?? 0) >= (u.ephemeral_5m_input_tokens ?? 0) : draad === ''
+
+  return { deel, usd: (dIn * p[0] * (uur ? 2 : 1.25) + stond * p[1] + dUit * p[2]) / 1e6, tokens: dIn + dUit }
+}
+export const deelSamengevat = (d: Deel, draad: string): Deel => ({ ...d, open: { ...d.open, [draad]: 0 } })
+
+/** Where each part keeps its counter, under the data folder; the chat's own file has `-<chat>` behind it. */
+export const TELLERS: readonly (readonly [string, string])[] = [
+  ['kaart', 'LeanMap/counter'],
+  ['browser', 'LeanBrowser/counter'],
+  ['kort', 'LeanMap/kort'],
+  ['begin', 'LeanMap/vast'],
+  ['start', 'LeanMap/start'],
+  ['beeld', 'LeanMap/beeld-tel'],
+]
+export const ONDERDELEN: readonly (readonly [string, string])[] = [
+  ['kaart', 'Kaart bij lange bestanden'],
+  ['browser', 'Zuinige browser'],
+  ['kort', 'Lange uitvoer ingekort'],
+  ['start', 'Korter begin van chat en hulpagent'],
+  ['beeld', 'Bestand als afbeelding gelezen (proef)'],
+  ['begin', 'Eigen aanwijzingen van tokensaver (kosten)'],
+  ['model', 'Goedkoper model voor hulpagents'],
+  ['warm', 'Cache warmgehouden door een pauze'],
+  ['eerder', 'Eerder bespaard, niet per onderdeel'],
+]
+/** A lower thinking level is not counted but estimated: its dollars stay out of every total. */
+export const GESCHAT = 'denk'
+/** A subagent the AI itself asked on a cheaper model than the main chat's: what the same tokens had cost on the main chat's model. Estimated too:
+ * whether it would have asked the dear model without the saver's instruction is not known. */
+export const GESCHAT_ZELF = 'zelf'
+/** What subagents on a cheaper model would have cost on Fable while the main chat ran on Fable: the use that left the Fable budget.
+ * Calculated (the same tokens at Fable's prices), never in a total: on Fable they would not have written the same tokens. */
+export const GESCHAT_FABLE = 'fable'
+const SCHATTINGEN = new Set([GESCHAT, GESCHAT_ZELF, GESCHAT_FABLE])
+/** Every limit window the server reports, by a name a person reads; a kind not known is shown as it is. */
+export const limietNaam = (kind: string) => {
+  const model = /fable|mythos|opus|sonnet|haiku/i.exec(kind)?.[0]
+  const duur = /five_hour/.test(kind) ? t('5 uur', '5 hours') : /seven_day|weekly/.test(kind) ? t('7 dagen', '7 days') : /spend/.test(kind) ? t('bestedingslimiet', 'spending limit') : ''
+
+  if (!duur) return kind
+
+  return model ? `${duur} ${model.charAt(0).toUpperCase()}${model.slice(1).toLowerCase()}` : duur
+}
+export type Limiet = { pct: number; resetsAt: string; t: string }
+/** LeanMap/limieten.json: the last reading of every window, and per window the highest percentage seen in each reset period (the last 12). */
+export type Limieten = { v: 1; nu: Record<string, Limiet>; top: Record<string, Record<string, number>> }
+export const leegLimieten = (): Limieten => ({ v: 1, nu: {}, top: {} })
+export const leesLimieten = (tekst: string): Limieten => {
+  try {
+    const o = JSON.parse(tekst) as Partial<Limieten> | null
+    if (o && o.v === 1 && typeof o.nu === 'object' && o.nu !== null && typeof o.top === 'object' && o.top !== null) return o as Limieten
+  } catch {
+    // first time
+  }
+
+  return leegLimieten()
+}
+export const boekLimieten = (l: Limieten, lijst: readonly { kind: string; percentUsed: number; resetsAt?: string }[], t: string): Limieten => {
+  const uit: Limieten = { v: 1, nu: { ...l.nu }, top: { ...l.top } }
+  for (const x of lijst) {
+    if (typeof x.kind !== 'string' || !Number.isFinite(x.percentUsed)) continue
+    const r = x.resetsAt ?? ''
+    uit.nu[x.kind] = { pct: x.percentUsed, resetsAt: r, t }
+    const top = { ...(uit.top[x.kind] ?? {}) }
+    top[r] = Math.max(top[r] ?? 0, x.percentUsed)
+    uit.top[x.kind] = Object.fromEntries(Object.entries(top).sort().slice(-12))
+  }
+
+  return uit
+}
+// Low gave 37% fewer output tokens than high (trial of 2 Dec 2026): what went out at low is 63% of what high would have written.
+export const GESCHAT_DENK = 0.37 / 0.63
+
+export type SpaarPost = { usd: number; tokens: number }
+/** day (YYYY-MM-DD) -> "part|abo", "part|api" or "part|" -> dollars at API list price and tokens */
+export type SpaarBoek = { v: 1; dag: Record<string, Record<string, SpaarPost>> }
+export const leegSpaar = (): SpaarBoek => ({ v: 1, dag: {} })
+export const isSpaar = (o: unknown): o is SpaarBoek => {
+  const b = o as Partial<SpaarBoek> | null
+
+  return !!b && b.v === 1 && typeof b.dag === 'object' && b.dag !== null
+}
+export const boekSpaar = (b: SpaarBoek, dag: string, onderdeel: string, bron: Bron, usd: number, tokens: number): SpaarBoek => {
+  if (!Number.isFinite(usd) || !Number.isFinite(tokens) || (usd === 0 && tokens === 0)) return b
+  const k = `${onderdeel}|${bron}`
+  const d = b.dag[dag] ?? {}
+  const o = d[k] ?? { usd: 0, tokens: 0 }
+
+  return { v: 1, dag: { ...b.dag, [dag]: { ...d, [k]: { usd: o.usd + usd, tokens: o.tokens + tokens } } } }
+}
+export const voegSpaar = (schijf: SpaarBoek, erbij: SpaarBoek): SpaarBoek => {
+  let uit = schijf
+  for (const [dag, r] of Object.entries(erbij.dag))
+    for (const [k, p] of Object.entries(r)) {
+      const [onderdeel = '', bron = ''] = k.split('|')
+      uit = boekSpaar(uit, dag, onderdeel, bron as Bron, p.usd, p.tokens)
+    }
+  const dagen = Object.keys(uit.dag).sort().slice(-400)
+
+  return { v: 1, dag: Object.fromEntries(dagen.map(d => [d, uit.dag[d] as Record<string, SpaarPost>])) }
+}
+
+/** Counted savings of a period at API list price, split by where the requests were paid from; `geschat` is apart. */
+export type Herkomst = { api: number; abo: number; onbekend: number }
+// `eigen` is what the saver itself left out (kaart, browser, long output, short start); `instelling` what a limit the person
+// chose made cheaper (subagents on a cheaper model): the person's own choice, not the saver's work.
+export type Tijdvak = { api: number; abo: number; onbekend: number; geschat: number; schatting: Record<string, number>; onderdeel: Record<string, number>; tokens: number; eigen: Herkomst; instelling: Herkomst }
+export const INSTELLING = new Set(['model'])
+export type SpaarBeeld = { sinds: string; vandaag: Tijdvak; week: Tijdvak; totaal: Tijdvak }
+const leegVak = (): Tijdvak => ({ api: 0, abo: 0, onbekend: 0, geschat: 0, schatting: {}, onderdeel: {}, tokens: 0, eigen: { api: 0, abo: 0, onbekend: 0 }, instelling: { api: 0, abo: 0, onbekend: 0 } })
+export const spaarBeeld = (b: SpaarBoek, vandaag: string): SpaarBeeld => {
+  const dagen = Object.keys(b.dag)
+    .filter(d => d <= vandaag)
+    .sort()
+  const week = new Set(dagen.filter(d => (Date.parse(vandaag) - Date.parse(d)) / 864e5 < 7))
+  const x: SpaarBeeld = { sinds: dagen[0] ?? '', vandaag: leegVak(), week: leegVak(), totaal: leegVak() }
+  for (const d of dagen)
+    for (const [k, p] of Object.entries(b.dag[d] ?? {})) {
+      const [onderdeel = '', bron = ''] = k.split('|')
+      for (const vak of [x.totaal, ...(week.has(d) ? [x.week] : []), ...(d === vandaag ? [x.vandaag] : [])]) {
+        if (SCHATTINGEN.has(onderdeel)) {
+          vak.geschat += p.usd
+          vak.schatting[onderdeel] = (vak.schatting[onderdeel] ?? 0) + p.usd
+          continue
+        }
+        const soort = bron === 'api' ? 'api' : bron === 'abo' ? 'abo' : 'onbekend'
+        vak[soort] += p.usd
+        vak[INSTELLING.has(onderdeel) ? 'instelling' : 'eigen'][soort] += p.usd
+        vak.onderdeel[onderdeel] = (vak.onderdeel[onderdeel] ?? 0) + p.usd
+        vak.tokens += p.tokens
+      }
+    }
+
+  return x
+}
+
+// A subscription is a fixed price for an amount of use, shown as a percentage of a weekly limit. The plugin measures how many
+// dollars of API value make one percent of that limit (from the percentage the server reports and its own count of the use),
+// so a saving can be told as a share of the limit and of the price really paid.
+export type Abo = { v: 1; prijsMaand: number; isEigenPrijs: boolean; venster: string; p0: number; u0: number; p1: number; u1: number; usdPerPct: number }
+export const leegAbo = (prijsMaand = 0): Abo => ({ v: 1, prijsMaand, isEigenPrijs: false, venster: '', p0: 0, u0: 0, p1: 0, u1: 0, usdPerPct: 0 })
+export const isAbo = (o: unknown): o is Abo => {
+  const a = o as Partial<Abo> | null
+
+  return !!a && a.v === 1 && [a.prijsMaand, a.p0, a.u0, a.p1, a.u1, a.usdPerPct].every(Number.isFinite) && typeof a.venster === 'string'
+}
+/** Monthly list price in dollars by the plan's name; 0 when not known (the person can give their own). */
+export const standaardPrijs = (plan: string) => (/max 20x/i.test(plan) ? 200 : /max 5x/i.test(plan) ? 100 : /^max/i.test(plan) ? 100 : /^pro/i.test(plan) ? 20 : 0)
+export const MIN_PUNTEN = 3
+// `pct` is the weekly limit's percentage used now, `usd` the API value this machine has counted on the subscription so far.
+// A new window, or a count that went down (old days left the book), starts the measurement again; the last good rate stays.
+export const ijk = (a: Abo, venster: string, pct: number, usd: number): Abo => {
+  if (!Number.isFinite(pct) || !Number.isFinite(usd)) return a
+  if (venster !== a.venster || pct < a.p1 || usd < a.u1) return { ...a, venster, p0: pct, u0: usd, p1: pct, u1: usd }
+  const nu = { ...a, p1: pct, u1: usd }
+
+  return pct - a.p0 >= MIN_PUNTEN && usd > a.u0 ? { ...nu, usdPerPct: (usd - a.u0) / (pct - a.p0) } : nu
+}
+export const perWeek = (prijsMaand: number) => (prijsMaand * 12) / 52
+/** What a saving of `usdApi` (API value) is on this subscription: percent of the weekly limit and dollars of the price paid; null while not measured. */
+export const aboWaarde = (a: Abo, usdApi: number): { pct: number; geld: number } | null => {
+  if (!(a.usdPerPct > 0) || !(a.prijsMaand > 0)) return null
+  const pct = usdApi / a.usdPerPct
+
+  return { pct, geld: (pct / 100) * perWeek(a.prijsMaand) }
+}
+// 5% of the counted saving: the rate the owner chose for people who pay per token (3 Dec 2026).
+export const AANDEEL = 0.05
+/** The amount a share is taken of: really paid less on the API, plus the subscription's share where it could be measured. */
+export const grondslag = (vak: Herkomst, a: Abo): { bedrag: number; isAboGemeten: boolean } => {
+  const w = vak.abo > 0 ? aboWaarde(a, vak.abo) : { pct: 0, geld: 0 }
+
+  return { bedrag: vak.api + (w?.geld ?? 0), isAboGemeten: w !== null }
+}
+/** What a person who pays per token owes over a period: the share of what the saver itself left out and was paid per token.
+ * Never of a cheaper model for subagents (the person's own setting), never of an estimate, never of use on a subscription. */
+export const aandeelApi = (t: Tijdvak) => Math.max(0, t.eigen.api) * AANDEEL
+/** Estimated, never counted: what a request sent at low instead of high or above saved in output dollars. */
+export const denkGeschat = (u: Verbruik): number => {
+  const p = prijs(u.model, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
+
+  return p ? ((u.output_tokens * p[2]) / 1e6) * GESCHAT_DENK : 0
+}

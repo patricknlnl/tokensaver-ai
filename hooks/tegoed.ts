@@ -1,0 +1,159 @@
+// Credit bought in advance (LeanMap/tegoed.json). While there is credit, the paid features are open, and of each counted saving
+// a share (AANDEEL) is taken off it. No monthly maximum. When it is used up, the plugin goes back to the free version by itself:
+// the paid features close, everything free keeps working. Codes are signed by the seller; hooks/tegoed.mjs checks the signature.
+// Each code is bound to one computer by the server; its proof (`bewijs`, a signed activation) is checked by hooks/tegoed.mjs, and only
+// codes with a good proof count (`echt`). Not tamper-proof: what was taken off (`af`) lives on this machine, like any local licence.
+import { leesLicentie } from './licentie'
+import type { Licentie } from './licentie'
+import { AANDEEL, grondslag, spaarBeeld } from './spaar'
+import type { Abo, SpaarBoek } from './spaar'
+
+/** One activated code: its id, the credit it gives (dollars), what was paid for it, the day it was made, and the server's signed
+ * proof that it is used on this computer. */
+export type Code = { id: string; usd: number; betaald: number; d: string; bewijs?: string }
+/** `af`: dollars taken off so far. `opGemeld`: the 'credit used up' message was given for the current credit. `perDag`: what was
+ * taken off per day (the last DAGEN_BEWAARD days), to say how long the credit lasts. */
+export type Tegoed = { v: 1; codes: Code[]; af: number; opGemeld: boolean; perDag?: Record<string, number>; bijladen?: Bijladen }
+/** Automatic top-ups, chosen when buying: below `onder` dollars of credit the server pays `bedrag` again with the kept card, at most
+ * `maand` a month. `abo` and `sleutel` name this computer's right to ask (hooks/tegoed.mjs bijladen). `laatst`: when the plugin last
+ * asked (ms); `fout`: why it went off. */
+export type Bijladen = { abo: string; sleutel: string; bedrag: number; onder: number; maand: number; aan: boolean; laatst?: number; fout?: string }
+export const DAGEN_BEWAARD = 14
+/** After asking for a top-up, the next ask waits this long (also after a failure: no hammering on a refused card or a full month). */
+export const BIJLAAD_WACHT = 60 * 60_000
+export const leegTegoed = (): Tegoed => ({ v: 1, codes: [], af: 0, opGemeld: false })
+
+const getal = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+export const leesBijladen = (x: unknown): Bijladen | null => {
+  const b = x as Partial<Bijladen> | null
+  if (!b || typeof b !== 'object' || typeof b.abo !== 'string' || !/^[\w-]{4,64}$/.test(b.abo) || typeof b.sleutel !== 'string' || !/^[\w-]{20,100}$/.test(b.sleutel)) return null
+  if (!getal(b.bedrag) || !getal(b.onder) || !getal(b.maand) || b.bedrag <= 0 || b.onder < 0) return null
+
+  return {
+    abo: b.abo,
+    sleutel: b.sleutel,
+    bedrag: b.bedrag,
+    onder: b.onder,
+    maand: b.maand,
+    aan: b.aan !== false,
+    ...(getal(b.laatst) ? { laatst: b.laatst } : {}),
+    ...(typeof b.fout === 'string' && b.fout ? { fout: b.fout.slice(0, 300) } : {}),
+  }
+}
+export const isCode = (x: unknown): x is Code => {
+  const c = x as Partial<Code> | null
+
+  return !!c && typeof c.id === 'string' && /^[\w-]{4,64}$/.test(c.id) && getal(c.usd) && c.usd > 0 && c.usd <= 1_000_000 && getal(c.betaald) && c.betaald >= 0 && typeof c.d === 'string' && (c.bewijs === undefined || typeof c.bewijs === 'string')
+}
+export const leesTegoed = (tekst: string): Tegoed => {
+  try {
+    const o = JSON.parse(tekst) as Partial<Tegoed> | null
+    if (!o || o.v !== 1 || !Array.isArray(o.codes) || !getal(o.af)) return leegTegoed()
+
+    const perDag = Object.fromEntries(Object.entries(o.perDag && typeof o.perDag === 'object' ? o.perDag : {}).filter(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && getal(n) && n > 0))
+
+    const bijladen = leesBijladen(o.bijladen)
+
+    return { v: 1, codes: o.codes.filter(isCode), af: Math.max(0, o.af), opGemeld: o.opGemeld === true, ...(Object.keys(perDag).length ? { perDag } : {}), ...(bijladen ? { bijladen } : {}) }
+  } catch {
+    return leegTegoed()
+  }
+}
+export const totaal = (t: Tegoed) => t.codes.reduce((s, c) => s + c.usd, 0)
+export const saldo = (t: Tegoed) => Math.max(0, Math.round((totaal(t) - t.af) * 1e6) / 1e6)
+
+/** A code is used once: the same id again changes nothing. A new code makes the 'used up' message possible again. */
+export const voegCode = (t: Tegoed, c: Code): { tegoed: Tegoed; nieuw: boolean } =>
+  t.codes.some(x => x.id === c.id) ? { tegoed: t, nieuw: false } : { tegoed: { ...t, codes: [...t.codes, c], opGemeld: false }, nieuw: true }
+
+/** What the savings booked since the last save cost: the share of what the saver itself left out, on the API in dollars, on a
+ * subscription as the share of its price (only once that could be measured). Never of an estimate, never of a cheaper model the person chose. */
+export const afschrijving = (erbij: SpaarBoek, abo: Abo): number => {
+  const t = spaarBeeld(erbij, '9999-12-31').totaal
+
+  return Math.max(0, grondslag(t.eigen, abo).bedrag) * AANDEEL
+}
+/** Takes `bedrag` off, never below nought, and books it on `dag` (yyyy-mm-dd) when given. `isOp`: the credit ran out just now and
+ * the message was not given yet. */
+export const schrijfAf = (t: Tegoed, bedrag: number, dag?: string): { tegoed: Tegoed; isOp: boolean } => {
+  if (!(bedrag > 0) || saldo(t) <= 0) return { tegoed: t, isOp: false }
+  const af = Math.min(totaal(t), t.af + bedrag)
+  const perDag = dag ? boekDag(t.perDag ?? {}, dag, af - t.af) : t.perDag
+  const n = { ...t, af, ...(perDag ? { perDag } : {}) }
+  const isOp = saldo(n) <= 0 && !t.opGemeld
+
+  return { tegoed: isOp ? { ...n, opGemeld: true } : n, isOp }
+}
+/** Adds a day's amount; keeps only the last DAGEN_BEWAARD days. */
+export const boekDag = (perDag: Record<string, number>, dag: string, bedrag: number): Record<string, number> => {
+  const n = { ...perDag, [dag]: Math.round(((perDag[dag] ?? 0) + bedrag) * 1e6) / 1e6 }
+
+  return Object.fromEntries(Object.entries(n).sort(([a], [b]) => (a < b ? -1 : 1)).slice(-DAGEN_BEWAARD))
+}
+const dagMin = (dag: string, n: number) => new Date(Date.parse(`${dag}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10)
+/** Days the credit lasts at the pace of the last 7 days (today included), rounded up; null when nothing was taken off then. */
+export const dagenOver = (t: Tegoed, vandaag: string): number | null => {
+  const van = dagMin(vandaag, 6)
+  const week = Object.entries(t.perDag ?? {}).reduce((s, [d, n]) => (d >= van && d <= vandaag ? s + n : s), 0)
+  if (!(week > 0) || saldo(t) <= 0) return null
+
+  return Math.max(1, Math.ceil(saldo(t) / (week / 7)))
+}
+/** Time to ask for an automatic top-up: it is on, the credit is below its threshold, and the last ask is long enough ago. */
+export const moetBijladen = (t: Tegoed, nu: number) => {
+  const b = t.bijladen
+
+  return !!b?.aan && saldo(t) < b.onder && !(b.laatst !== undefined && nu - b.laatst >= 0 && nu - b.laatst < BIJLAAD_WACHT)
+}
+/** What `tegoed.mjs bijladen` printed: a new code (with its proof), or why not and whether it is off from now on. */
+export const leesBijlaadUit = (stdout: string): { code: Code } | { fout: string; uit: boolean } => {
+  try {
+    const o = JSON.parse(stdout.trim()) as { code?: unknown; fout?: unknown; uit?: unknown } | null
+    if (o && isCode(o.code) && typeof o.code.bewijs === 'string') return { code: o.code }
+    if (o && typeof o.fout === 'string') return { fout: o.fout, uit: o.uit === true }
+  } catch {
+    // below
+  }
+
+  return { fout: 'Automatisch bijladen gaf geen antwoord.', uit: false }
+}
+/** The automatic top-up the server handed out with an activation (`tegoed.mjs activeer` prints it with the code). */
+export const leesBijladenUit = (stdout: string): Bijladen | null => {
+  try {
+    return leesBijladen((JSON.parse(stdout.trim()) as { bijladen?: unknown } | null)?.bijladen)
+  } catch {
+    return null
+  }
+}
+/** One line for the settings page. */
+export const bijladenTekst = (b: Bijladen | undefined) =>
+  !b ? 'uit; aanzetten doe je bij Tegoed kopen' : b.aan ? `aan: $${b.bedrag} erbij onder $${b.onder}, hoogstens $${b.maand} per maand` : `uit${b.fout ? `: ${b.fout}` : ''}`
+/** The line hooks/tegoed.mjs prints for a good code (check, or activeer with its proof); null for anything else. */
+export const leesCodeUit = (stdout: string): Code | null => {
+  try {
+    const o: unknown = JSON.parse(stdout.trim())
+    if (!isCode(o)) return null
+
+    return { id: o.id, usd: o.usd, betaald: o.betaald, d: o.d, ...(typeof o.bewijs === 'string' ? { bewijs: o.bewijs } : {}) }
+  } catch {
+    return null
+  }
+}
+/** What `tegoed.mjs alles` found really signed for this computer: the codes (amounts as signed) and the licence, if any. */
+export type Echt = { codes: Code[]; licentie: Licentie | null }
+export const leesEchtUit = (stdout: string): Echt | null => {
+  try {
+    const o = JSON.parse(stdout.trim()) as { codes?: unknown; licentie?: unknown } | null
+    if (!o || !Array.isArray(o.codes)) return null
+
+    return { codes: o.codes.filter(isCode), licentie: o.licentie && typeof o.licentie === 'object' ? leesLicentie(JSON.stringify(o.licentie)) : null }
+  } catch {
+    return null
+  }
+}
+/** The credit as it counts: only the stored codes that were found signed, with their signed amounts. */
+export const echtTegoed = (t: Tegoed, e: Echt): Tegoed => {
+  const goed = new Map(e.codes.map(c => [c.id, c]))
+
+  return { ...t, codes: t.codes.flatMap(c => (goed.has(c.id) ? [{ ...c, ...goed.get(c.id), bewijs: c.bewijs }] : [])) }
+}
