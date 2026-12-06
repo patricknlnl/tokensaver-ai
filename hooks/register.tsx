@@ -11,8 +11,8 @@ import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, pr
 import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_ZELF, MIN_PUNTEN, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, isAbo, isDeel, isSpaar, leegAbo, leegDeel, leegSpaar, perWeek, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, SpaarBoek } from './spaar'
-import { BETALEN_AAN, FUNCTIES, geldend, licentieTekst, mag, moetBetalen, planVoor } from './licentie'
-import { afschrijving, bijladenTekst, dagenOver, echtTegoed, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesTegoed, moetBijladen, saldo, schrijfAf, voegCode } from './tegoed'
+import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
+import { afschrijving, bijladenTekst, dagenOver, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesTegoed, leesWelkomUit, moetBijladen, saldo, schrijfAf, voegCode } from './tegoed'
 import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
 import { staatAan, zetAan } from './bijwerk'
@@ -167,16 +167,37 @@ const ververs = async ($: EngineInterface) => {
 // plugin's own unless a licence signed by the seller is in LeanMap/licentie.json.
 const licentiePad = async ($: EngineInterface) => `${await map($)}/LeanMap/licentie.json`
 const licentie = async ($: EngineInterface) => geldend((await echt($))?.licentie ?? null)
+// Which features are open here, worked out at most every 30 seconds (it is asked for every tool description) and again at once
+// after the credit or licence changed (openWeg). Also written to LeanMap/open.json: kaart-hook.mjs and the kaart and lean-browser
+// scripts run outside the engine and read it there; without that file they keep the technique off.
+let openCache: { t: number; open: ReadonlySet<string> } | null = null
+let openGeschreven = ''
+const openWeg = () => {
+  openCache = null
+}
+const openHier = async ($: EngineInterface): Promise<ReadonlySet<string>> => {
+  const nu = await $.clock.now()
+  if (openCache && nu - openCache.t < 30_000) return openCache.open
+  const l = await licentie($)
+  const lijst: string[] = l.betaald.length === 0 ? FUNCTIES.map(([f]) => f) : openNu(l, planVoor(await leesBron($).catch(() => ''), planNu), await vandaag($), saldo(await leesTegoedHier($)))
+  openCache = { t: nu, open: new Set(lijst) }
+  const tekst = JSON.stringify({ open: lijst })
+  if (tekst !== openGeschreven) {
+    openGeschreven = tekst
+    await $.fs.write(`${await map($)}/LeanMap/open.json`, tekst).catch(() => undefined)
+  }
+
+  return openCache.open
+}
 const magHier = async ($: EngineInterface, f: Functie) => {
   try {
-    const l = await licentie($)
-    if (l.betaald.length === 0) return true
-
-    return mag(l, f, planVoor(await leesBron($).catch(() => ''), planNu), await vandaag($), saldo(await leesTegoedHier($)))
+    return (await openHier($)).has(f)
   } catch {
     return true
   }
 }
+/** Off for this feature: the whole saver switched off, or the feature not open (no credit, no licence). */
+const uitVoor = async ($: EngineInterface, f: Functie) => (await lees($)) || !(await magHier($, f))
 // Credit bought in advance (tegoed.ts): opens the paid features while there is any; each counted saving takes its share off.
 const tegoedPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed.json`
 const leesTegoedRuw = async ($: EngineInterface) => leesTegoed(await $.fs.read(await tegoedPad($)).catch(() => ''))
@@ -206,7 +227,42 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   if (r.tegoed === t) return
   // only what was taken off changes: the codes in the file stay as they are
   await $.fs.write(await tegoedPad($), JSON.stringify({ ...(await leesTegoedRuw($)), af: r.tegoed.af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
-  if (r.isOp) $.ui.toast(tr('tokensaver.ai: je tegoed is op. De betaalde onderdelen staan uit, de gratis versie werkt gewoon door. Nieuw tegoed: /tokensaver tegoed <code>.', 'tokensaver.ai: your credit is used up. The paid parts are off; the free version keeps working. New credit: /tokensaver tegoed <code>.'))
+  openWeg()
+  if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${KOOP}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${KOOP}`))
+}
+/** The buy page in the browser; where that cannot open, its address on the clipboard. */
+const koop = async ($: EngineInterface) => {
+  const r = await $.ui.browse({ url: KOOP }).catch(() => null)
+  if (r?.isOpened) return
+  await $.ui.copy({ text: KOOP }).catch(() => null)
+  $.ui.toast(tr(`Open ${KOOP} in je browser (het adres staat op je klembord).`, `Open ${KOOP} in your browser (the address is on your clipboard).`))
+}
+// The welcome credit: once per computer and Claude account (the server keeps both), asked by itself when something here has to be
+// paid for and there is neither credit nor a code. LeanMap/welkom marks that it was had or refused for good; a lost connection tries
+// again at the next start.
+let welkomBezig = false
+const vraagWelkom = async ($: EngineInterface) => {
+  if (!BETALEN_AAN || welkomBezig) return
+  const merk = `${await map($)}/LeanMap/welkom`
+  if (await $.fs.read(merk).then(() => true, () => false)) return
+  const l = await licentie($)
+  if (!moetBetalen(l, planVoor(await leesBron($).catch(() => ''), planNu))) return
+  if ((await leesTegoedRuw($)).codes.length > 0) return
+  welkomBezig = true
+  try {
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'welkom'], { timeoutMs: 60_000 }).catch(() => null)
+    if (!r) return
+    const u = leesWelkomUit(r.stdout)
+    if ('code' in u) {
+      const v = voegCode(await leesTegoedRuw($), u.code)
+      if (v.nieuw) await $.fs.write(await tegoedPad($), JSON.stringify(v.tegoed))
+      await $.fs.write(merk, '1')
+      openWeg()
+      $.ui.toast(tr(`tokensaver.ai: welkomsttegoed $${u.code.usd.toFixed(2).replace('.', ',')}: hiermee staan de betaalde onderdelen aan.`, `tokensaver.ai: welcome credit $${u.code.usd.toFixed(2)}: this turns the paid parts on.`))
+    } else if (u.klaar) await $.fs.write(merk, '0')
+  } finally {
+    welkomBezig = false
+  }
 }
 // Automatic top-up (tegoed.ts Bijladen): below the threshold the server pays again with the kept card and sends a new code, already
 // bound to this computer. Only on credit that node could check (a failed check is no reason to pay), at most once an hour, one at a time.
@@ -232,6 +288,7 @@ const bijlaadZoNodig = async ($: EngineInterface) => {
       const v = voegCode(nieuw, u.code)
       if (!v.nieuw) return
       await $.fs.write(pad, JSON.stringify(v.tegoed))
+      openWeg()
       $.ui.toast(tr(`tokensaver.ai: automatisch bijgeladen. $${u.code.betaald.toFixed(2)} betaald, $${u.code.usd.toFixed(2)} tegoed erbij.`, `tokensaver.ai: topped up automatically. $${u.code.betaald.toFixed(2)} paid, $${u.code.usd.toFixed(2)} credit added.`))
     } else if (u.uit && nieuw.bijladen) {
       await $.fs.write(pad, JSON.stringify({ ...nieuw, bijladen: { ...nieuw.bijladen, aan: false, fout: u.fout } }))
@@ -867,7 +924,7 @@ const planDuw = async ($: EngineInterface) => {
 let denkBreek = false
 let denkBij = 0 // the last request the tail was turned for: once per silence
 const misschienDenk = async ($: EngineInterface) => {
-  if (bezig || (await lees($))) return
+  if (bezig || (await uitVoor($, 'begin'))) return
   if ((await $.fs.read(`${await map($)}/LeanMap/denkweg`).catch(() => '')).trim() !== '1') return
   const { t, klaar, d } = await leesLui($)
   const laatst = Math.max(t, laatste?.at ?? 0)
@@ -883,7 +940,7 @@ const misschienDenk = async ($: EngineInterface) => {
 }
 // A change asked for now is sent with the next turn, so this looks at the end of a turn and while the chat is quiet.
 const misschien = async ($: EngineInterface) => {
-  if (opnieuw || bezig || (await lees($))) return
+  if (opnieuw || bezig || (await uitVoor($, 'begin'))) return
   const { t, klaar } = await leesLui($)
   if (!klaar && goedkoop(await $.clock.now(), t, (await $.session.usage()).context.tokens, gecompact)) await nieuweLijst($)
 }
@@ -1024,10 +1081,12 @@ export const register: Register = on => {
     tekenend = 0
     hulpModel.clear()
   uitNu = undefined
+  openCache = null
+  openGeschreven = ''
   // Rarely used tools wait behind ToolSearch: still there, but not sent along with every request.
   on('tool.describe', async ($, e, next) => {
     const d = await next(e)
-    if (await lees($)) return d
+    if (await uitVoor($, 'begin')) return d
     if (isLui(e.tool) && d.isDeferred === undefined) return opnieuw ? { ...d, isDeferred: true, breakPromptCache: true } : { ...d, isDeferred: true }
     if (e.tool !== 'PowerShell') return d
     const k = kortPowerShell(d.description)
@@ -1120,7 +1179,7 @@ export const register: Register = on => {
   // A subagent does not talk to the user: the tools for that stay with the main chat.
   on('tool.offer', async ($, e, next) => {
     const r = await next(e)
-    return r.isOffered && e.agentId && e.subagentType !== 'fork' && alleenHoofd(e.tool) && !(await lees($)) ? { isOffered: false } : r
+    return r.isOffered && e.agentId && e.subagentType !== 'fork' && alleenHoofd(e.tool) && !(await uitVoor($, 'begin')) ? { isOffered: false } : r
   }).catch(($, e, next) => next(e))
 
   // Beta, off unless LeanMap/indexbeeld holds 1: the memory index (MEMORY.md) is not carried as text in every request.
@@ -1147,7 +1206,7 @@ export const register: Register = on => {
   on('prompt.attachment', async ($, e, next) => {
     const r = await next(e)
     const t = r.text
-    if (t === null || e.origin.kind !== 'engine' || t.length < 1000 || !['skill_listing', 'deferred_tools_delta', 'mcp_instructions_delta', 'invoked_skills'].includes(e.type) || (await lees($))) return r
+    if (t === null || e.origin.kind !== 'engine' || t.length < 1000 || !['skill_listing', 'deferred_tools_delta', 'mcp_instructions_delta', 'invoked_skills'].includes(e.type) || (await uitVoor($, 'begin'))) return r
     const plek = `${(await map($)).replaceAll('\\', '/')}/LeanMap/begin`
     let n = t
     if (e.type === 'skill_listing') n = e.agentId ? kortSkills(t, 100, 0) : kortSkills(t, 220, 320)
@@ -1287,8 +1346,9 @@ export const register: Register = on => {
       }
       const lang = typeof ran.result?.stdout === 'string' ? ran.result.stdout.length : 0
       const isZelfUit = !!vanzelf.uit.kort
-      if (ran.deny !== undefined || ran.isError || eigen || isZelfUit || (await lees($))) {
-        reden(ran.deny !== undefined || ran.isError ? 'fout' : eigen ? 'eigen' : isZelfUit ? 'vanzelf uit' : 'knop uit', lang)
+      const isKnopUit = await lees($)
+      if (ran.deny !== undefined || ran.isError || eigen || isZelfUit || isKnopUit || !(await magHier($, 'kort'))) {
+        reden(ran.deny !== undefined || ran.isError ? 'fout' : eigen ? 'eigen' : isZelfUit ? 'vanzelf uit' : isKnopUit ? 'knop uit' : 'geen tegoed', lang)
 
         return ran
       }
@@ -1469,6 +1529,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     await leesTaal($).catch(() => undefined)
+    await openHier($).catch(() => undefined) // LeanMap/open.json first: kaart-hook.mjs reads it at the start of the session
     await $.command.register({
       name: 'tokensaver',
       description: tr('tokensaver.ai aan of uit', 'tokensaver.ai on or off'),
@@ -1487,6 +1548,7 @@ export const register: Register = on => {
     await beginDelen($).catch(() => undefined)
     await kijkVanzelf($).catch(() => undefined)
     void eersteStart($).catch(() => undefined)
+    void vraagWelkom($).catch(() => undefined)
     void perVerzoekBij($).catch(() => undefined)
     void kijkVersie($).catch(() => undefined)
     if (!nu) await hervat($).catch(() => undefined)
@@ -1525,8 +1587,10 @@ export const register: Register = on => {
         if (/^tl1\./.test(code)) {
           const was = await $.fs.read(await licentiePad($)).catch(() => '')
           await $.fs.write(await licentiePad($), JSON.stringify({ token: code }))
+          openWeg()
           if ((await echt($))?.licentie) return { text: 'Licentie geactiveerd.' }
           await $.fs.write(await licentiePad($), was)
+          openWeg()
 
           return { text: 'Deze licentie is niet geldig op deze computer.' }
         }
@@ -1541,6 +1605,7 @@ export const register: Register = on => {
         if (bl) await $.fs.write(await tegoedPad($), JSON.stringify({ ...v.tegoed, bijladen: bl }))
         if (!v.nieuw) return { text: `Deze code staat al op deze computer. Tegoed: $${saldo(t).toFixed(2)}.${auto}` }
         if (!bl) await $.fs.write(await tegoedPad($), JSON.stringify(v.tegoed))
+        openWeg()
 
         return { text: `Tegoed toegevoegd: $${c.usd.toFixed(2)}${c.usd > c.betaald ? ` (betaald $${c.betaald.toFixed(2)}, de rest is korting)` : ''}. Totaal tegoed: $${saldo(await leesTegoedHier($)).toFixed(2)}.${auto}` }
       } catch {
@@ -1734,6 +1799,23 @@ export const register: Register = on => {
     const tegoedHier = await leesTegoedHier($)
     const tegoedNu = saldo(tegoedHier)
     const opNa = dagenOver(tegoedHier, dagNu)
+    const welkomNu = tegoedNu > 0 ? tegoedHier.codes.find(isWelkom) : undefined
+    // the technique shut for want of credit, or nearly so: at the top of the overview, with the button to buy
+    const openNuHier = await openHier($).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
+    const isDicht = BETALEN_AAN && lic.betaald.some(f => !openNuHier.has(f))
+    const isBijnaOp = BETALEN_AAN && !isDicht && tegoedNu > 0 && !!opNa && opNa <= 3 && moetBetalen(lic, planVoor(bron, planNu))
+    const tegoedLet = (isDicht || isBijnaOp) && (
+      <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="warning" paddingX={1}>
+        <Text color="warning">
+          {isDicht
+            ? tr('Tegoed op: de techniek staat uit. De gratis instellingen werken door.', 'Credit used up: the technique is off. The free settings keep working.')
+            : tr(`Tegoed bijna op: nog ~${opNa} ${opNa === 1 ? 'dag' : 'dagen'}.`, `Credit nearly used up: ~${opNa} ${opNa === 1 ? 'day' : 'days'} left.`)}
+        </Text>
+        <Box>
+          <Button key="koop-let" variant="primary" label={tr('Tegoed kopen', 'Buy credit')} onPress={async () => koop($)} />
+        </Box>
+      </Box>
+    )
     const DEELNAAM: Record<string, string> =
       taalNu === 'en' ? { kaart: 'Map', kort: 'Shortening output', warm: 'Keeping cache warm', beeld: 'File as image' } : { kaart: 'Kaart', kort: 'Uitvoer inkorten', warm: 'Cache warmhouden', beeld: 'Bestand als afbeelding' }
     const usd = (n: number) => `$${n.toFixed(2)}`
@@ -1783,14 +1865,14 @@ export const register: Register = on => {
     }
     // a card: title, the figures, and its explanation folded away behind one button
     // free or with credit, straight from the licence rules (FUNCTIES and the licence that applies): no second list here
-    const SLEUTEL_FUNCTIE: Record<string, string> = { warm: 'warmhouden', controle: 'eencontrole', denk: 'hulpdenken', uitbesteden: 'uitbesteden', hulpmodel: 'hulpmodel', beeld: 'beeld' }
+    const SLEUTEL_FUNCTIE: Record<string, string> = { kaart: 'kaart', warm: 'warmhouden', controle: 'eencontrole', denk: 'hulpdenken', uitbesteden: 'uitbesteden', hulpmodel: 'hulpmodel', beeld: 'beeld' }
     const etiket = (sleutel: string): string | null => {
-      if (sleutel === 'kaart') return tr('gratis', 'free')
       const f = SLEUTEL_FUNCTIE[sleutel]
       if (!f || !FUNCTIES.some(([n]) => n === f)) return null
-      if (!lic.betaald.includes(f)) return tr('gratis', 'free')
-      const isLicOpen = !moetBetalen(lic, planVoor(bron, planNu)) || (lic.open.includes(f) && (lic.tot === '' || dagNu <= lic.tot))
-      return isLicOpen ? tr('open', 'unlocked') : tr('met tegoed', 'with credit')
+      // what it costs everyone (the plugin's own rules), then whether it is open for this person (a licence or credit)
+      if (!(BETALEN_AAN ? BELEID : lic).betaald.includes(f)) return tr('gratis', 'free')
+      const isOpenHier = !lic.betaald.includes(f) || !moetBetalen(lic, planVoor(bron, planNu)) || (lic.open.includes(f) && (lic.tot === '' || dagNu <= lic.tot)) || tegoedNu > 0
+      return isOpenHier ? tr('met tegoed · open voor jou', 'with credit · open for you') : tr('met tegoed', 'with credit')
     }
     const kaartje = (titel: string, inhoud: RenderChildren, uitleg?: RenderChildren, sleutel = titel, kleur?: 'success' | 'warning') => {
       const isOpen = (p.uitleg ?? []).includes(sleutel)
@@ -1892,8 +1974,8 @@ export const register: Register = on => {
           {kop}
           <Text dimColor>
             {tr(
-              `Gratis: kaart, browser, ingekorte uitvoer, korter begin. Met tegoed: de rest hieronder (${Math.round(AANDEEL * 100)}% van wat het aantoonbaar bespaart).`,
-              `Free: map, browser, shortened output, shorter start. With credit: the rest below (${Math.round(AANDEEL * 100)}% of what it provably saves).`,
+              `Gratis: model en denkniveau van hulpagents, dit paneel en de tellers. Met tegoed: de tokensaver-techniek (kaart, ingekorte uitvoer, korter begin, zuinige browser, beeld, warmhouden, uit handen geven, een controle per bouw); ${Math.round(AANDEEL * 100)}% van wat die aantoonbaar bespaart.`,
+              `Free: model and thinking level of subagents, this panel and the counters. With credit: tokensaver's technique (map, shortened output, shorter start, lean browser, image, keep warm, hand off, one review per build); ${Math.round(AANDEEL * 100)}% of what it provably saves.`,
             )}
           </Text>
           {kaartje(
@@ -1957,10 +2039,11 @@ export const register: Register = on => {
             <Box flexDirection="column">
               {/* nothing has to be paid for: one plain line, no credit or 5% that would suggest a charge */}
               {lic.betaald.length === 0 || !moetBetalen(lic, planVoor(bron, planNu)) ? (
-                rij('t-licentie', tr('Nu', 'Now'), `${licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu)}${tr('; er wordt niets afgeschreven', '; nothing is charged')}`)
+                rij('t-licentie', tr('Nu', 'Now'), BETALEN_AAN && lic.betaald.length === 0 ? tr('je licentie zet alles open; er wordt niets afgeschreven', 'your licence opens everything; nothing is charged') : `${licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu)}${tr('; er wordt niets afgeschreven', '; nothing is charged')}`)
               ) : (
                 <Box flexDirection="column">
                   {rij('t-tegoed', tr('Tegoed', 'Credit'), tegoedNu > 0 ? `${usd(tegoedNu)}${opNa ? tr(` · op na ~${opNa} ${opNa === 1 ? 'dag' : 'dagen'}`, ` · used up in ~${opNa} ${opNa === 1 ? 'day' : 'days'}`) : ''}` : '$0.00')}
+                  {welkomNu && rij('t-welkom', tr('Welkomsttegoed', 'Welcome credit'), tr(`$${welkomNu.usd.toFixed(2).replace('.', ',')}: hiermee staan de betaalde onderdelen aan`, `$${welkomNu.usd.toFixed(2)}: this turns the paid parts on`))}
                   {rij('t-licentie', tr('Licentie', 'Licence'), licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu))}
                   {rij('t-af', tr('Afschrijving', 'Charge'), tr(`${Math.round(AANDEEL * 100)}% van de aantoonbare besparing`, `${Math.round(AANDEEL * 100)}% of the provable saving`))}
                 </Box>
@@ -1972,12 +2055,7 @@ export const register: Register = on => {
                       key="koop"
                       variant="primary"
                       label={tr('Tegoed kopen', 'Buy credit')}
-                      onPress={async () => {
-                        const r = await $.ui.browse({ url: KOOP }).catch(() => null)
-                        if (r?.isOpened) return
-                        await $.ui.copy({ text: KOOP }).catch(() => null)
-                        $.ui.toast(tr(`Open ${KOOP} in je browser (het adres staat op je klembord).`, `Open ${KOOP} in your browser (the address is on your clipboard).`))
-                      }}
+                      onPress={async () => koop($)}
                     />
                     <Button
                       key="code"
@@ -2273,6 +2351,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {kop}
+        {tegoedLet}
         {kaartje(
           tr(`Bespaard${sb.sinds ? ` sinds ${datum(sb.sinds)}` : ''}`, `Saved${sb.sinds ? ` since ${datum(sb.sinds)}` : ''}`),
           <Box flexDirection="column">

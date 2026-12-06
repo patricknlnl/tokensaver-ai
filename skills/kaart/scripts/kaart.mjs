@@ -385,6 +385,8 @@ function main() {
   const a = process.argv.slice(2);
   if (!a.length || a[0] === '--help') return 'kaart <file or chat id> [nr,nr | nr-nr | find <word,word> | lines <a-b> | map <word> | map <nr> | map <a-b>] [results]   or   kaart chats [word]   or   kaart counter';
   if (a[0] === 'counter') { const t = telLees(TELF); return t ? `${t.n} calls since ${kort(String(t.sinds), 10)}: input ${t.inG.toLocaleString('en-US')} tokens shown instead of about ${t.inZ.toLocaleString('en-US')}, saved ${(t.inZ - t.inG).toLocaleString('en-US')} (57% of each file once per chat, as measured; files over 25,000 tokens not counted)` : 'nothing counted yet'; }
+  let open = []; try { open = JSON.parse(fs.readFileSync(path.join(KAARTEN, 'open.json'), 'utf8')).open; } catch { } // written by the plugin: what the licence and the credit open
+  if (!Array.isArray(open) || !open.includes('kaart')) return 'tokensaver.ai: the map needs credit (none left, or no licence on this computer). Read the file normally. Credit: https://api.tokensaver.ai/buy';
   if (a[0] === 'chats') return lijstChats(a.slice(1).join(' '));
   const pad = /^[0-9a-f]{8}[0-9a-f-]{0,28}$/.test(a[0]) && !fs.existsSync(a[0]) ? zoekChatBestand(a[0]) || fout('no such chat') : a[0];
   const b = bestand(pad), ext = path.extname(b.f).slice(1).toLowerCase(), res = a.length > 1 && a.at(-1) === 'results' && a.pop() === 'results', op = a[1] || 'map', rest = a.slice(2).join(' ');

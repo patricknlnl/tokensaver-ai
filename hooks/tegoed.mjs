@@ -5,6 +5,7 @@
 //   node tegoed.mjs machine                 this computer's id
 //   node tegoed.mjs bijladen <tegoed.json>  an automatic top-up on the kept card: prints {code} (with its proof) or {fout, uit}
 //   node tegoed.mjs stand <tegoed.json> aan|uit   turns automatic top-ups on or off at the server: prints {aan} or {fout}
+//   node tegoed.mjs welkom                  asks the one welcome credit for this computer and account: prints {code} or {fout, klaar}
 // Three kinds, each "<kind>.<payload>.<signature>", both base64url, the payload JSON with v:1:
 //   ts1  a tegoed code {id,usd,betaald,d}, made after payment (verkoop/server or verkoop/maak-code.mjs)
 //   ta1  its activation {s:"activatie",id,m,usd,betaald,d,a}: the server's proof that this code is used on computer m
@@ -13,6 +14,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import os from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const PUBLIEK = `-----BEGIN PUBLIC KEY-----
@@ -142,6 +144,28 @@ export const activeer = async (code, { server = process.env.TOKENSAVER_SERVER ||
 
   return c ? { code: { ...c, bewijs: antwoord.bewijs, ...(b ? { bijladen: b } : {}) } } : { fout: 'Het antwoord van de server klopt niet.' }
 }
+/** The Claude account on this computer as a hash (never the e-mail address or the id itself): '' when there is none. */
+export const account = (pad = join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json')) => {
+  try {
+    const u = JSON.parse(readFileSync(pad, 'utf8'))?.oauthAccount?.accountUuid
+
+    return typeof u === 'string' && u ? createHash('sha256').update(`tokensaver-welkom|${u}`).digest('hex') : ''
+  } catch {
+    return ''
+  }
+}
+/**
+ * The welcome credit, once per computer and per account (the server keeps both). Returns { code: {id,usd,betaald,d,bewijs} }
+ * or { fout, klaar: true when asking again will not help }.
+ */
+export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account() } = {}) => {
+  const r = await post(server, '/welkom', { machine: m, account: a })
+  if (!r) return { fout: 'Geen verbinding met de server van tokensaver.ai.' }
+  if (!r.ok) return { fout: typeof r.o.fout === 'string' ? r.o.fout : `De server weigerde (${r.status}).`, ...(r.o.klaar === true ? { klaar: true } : {}) }
+  const c = controleerBewijs(r.o.bewijs, m, publiek)
+
+  return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: 'Het antwoord van de server klopt niet.' }
+}
 /** What really counts on this computer: the stored codes with a good proof (with the signed amounts) and a good licence. */
 export const alles = (tegoedTekst, licentieTekst, { publiek = PUBLIEK, m = machine() } = {}) => {
   const codes = []
@@ -188,5 +212,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // always a JSON line, also when it did not work: the plugin reads why
   else if (opdracht === 'bijladen') bijladen(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'stand' && (b === 'aan' || b === 'uit')) stand(lees(a), b === 'aan').then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
-  else klaar(null, 'Gebruik: node tegoed.mjs check|activeer <code> | alles <tegoed.json> <licentie.json> | bijladen <tegoed.json> | stand <tegoed.json> aan|uit | machine')
+  else if (opdracht === 'welkom') welkom().then(r => process.stdout.write(`${JSON.stringify(r)}
+`))
+  else klaar(null, 'Gebruik: node tegoed.mjs check|activeer <code> | alles <tegoed.json> <licentie.json> | bijladen <tegoed.json> | stand <tegoed.json> aan|uit | welkom | machine')
 }

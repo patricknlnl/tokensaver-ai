@@ -117,6 +117,20 @@ export const leesBijlaadUit = (stdout: string): { code: Code } | { fout: string;
 
   return { fout: 'Automatisch bijladen gaf geen antwoord.', uit: false }
 }
+/** The line `tegoed.mjs welkom` prints: the welcome code with its proof, or why not (`klaar`: asking again will not help). */
+export const leesWelkomUit = (stdout: string): { code: Code } | { fout: string; klaar: boolean } => {
+  try {
+    const o = JSON.parse(stdout.trim()) as { code?: unknown; fout?: unknown; klaar?: unknown } | null
+    if (o && isCode(o.code) && typeof o.code.bewijs === 'string') return { code: o.code }
+    if (o && typeof o.fout === 'string') return { fout: o.fout, klaar: o.klaar === true }
+  } catch {
+    // below
+  }
+
+  return { fout: 'Het welkomsttegoed gaf geen antwoord.', klaar: false }
+}
+/** A welcome credit (the server gives it once per computer and account): its id starts with w. */
+export const isWelkom = (c: { id: string }) => c.id.startsWith('w')
 /** The automatic top-up the server handed out with an activation (`tegoed.mjs activeer` prints it with the code). */
 export const leesBijladenUit = (stdout: string): Bijladen | null => {
   try {
