@@ -1992,6 +1992,18 @@ export const register: Register = on => {
     return { result: kop, content: [{ type: 'text', text: kop }, ...beelden] } as never
   })
 
+  // The classic SessionStart can come before session.start, and kaart-hook.mjs (a settings hook, beneath the modules in that chain) reads
+  // LeanMap/open.json then: on the very first chat on a computer the file was not there yet and the map stayed shut for that chat's start.
+  // Writing it here, before the hooks beneath run, puts it there in time. Nothing else changes: no file still means the technique stays shut.
+  try {
+    on('classic.SessionStart', async ($, e, next) => {
+      await openHier($).catch(() => undefined)
+      return next(e)
+    }).catch(($, e, next) => next(e))
+  } catch {
+    // an engine without the classic events: kaart-hook.mjs keeps reading what session.start wrote
+  }
+
   on('session.start', async ($, e, next) => {
     await leesTaal($).catch(() => undefined)
     await openHier($).catch(() => undefined) // LeanMap/open.json first: kaart-hook.mjs reads it at the start of the session
