@@ -221,7 +221,7 @@ export const beurtRegel = (x: { draad?: string; ms: number; reden: string; verzo
 }
 
 /** The settings as files in LeanMap: kept as they are when short and plain, else only that something is there. */
-export const INSTELLINGEN = ['off', 'beeld', 'indexbeeld', 'compactvenster', 'geheugenuit', 'kaartuit', 'hulpmodel', 'hulpdenken', 'uitbesteden', 'eencontrole', 'warmhouden', 'denkweg', 'taal'] as const
+export const INSTELLINGEN = ['off', 'beeld', 'indexbeeld', 'compactvenster', 'geheugenuit', 'kaartuit', 'hulpmodel', 'hulpdenken', 'uitbesteden', 'eencontrole', 'toernooizin', 'warmhouden', 'denkweg', 'taal'] as const
 export const instelWaarde = (ruw: string | null) => {
   if (ruw === null) return null
   const x = ruw.trim()

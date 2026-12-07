@@ -38,6 +38,8 @@ import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaa
 import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
 import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
+import { isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
+import type { Zin } from './toernooi'
 
 // One switch for all chats: LeanMap/off holds "1" when the saver is off. The kaart hook reads the same file.
 const uit = atom({ plugin: 'tokensaver-ai', key: 'uit' } as const, false)
@@ -436,6 +438,41 @@ const leesEenControle = async ($: EngineInterface) => {
   } catch {
     return false
   }
+}
+// The tournament sentence (toernooi.ts): at the end of the main chat's system prompt while it thinks at level max.
+// LeanMap/toernooizin holds "0" when the person put it off; anything else, or no file, is on.
+const leesToernooi = async ($: EngineInterface) => zinGekozen(await $.fs.read(`${await map($)}/LeanMap/toernooizin`).catch(() => ''))
+// The level the main chat's last request went out at: null before its first request in this process, '' without a level.
+// The system prompt is made before a turn's requests, so a change of level counts from the next message.
+let hoofdDenk: string | null = null
+const zieDenk = ($: EngineInterface, effort: unknown) => {
+  const d = isNiveau(effort) ? effort : ''
+  if (d === hoofdDenk) return
+  hoofdDenk = d
+  // kept for the first message of the next chat, which is made before any request of its own
+  if (d) void map($).then(m => $.fs.write(`${m}/LeanMap/laatstedenk`, d)).catch(() => undefined)
+}
+const zinNu = async ($: EngineInterface): Promise<Zin> => {
+  if ((await lees($)) || !(await leesToernooi($))) return { aan: false, denk: '', bron: 'uit' }
+  const m = await map($)
+  const n =
+    hoofdDenk !== null
+      ? { denk: hoofdDenk, bron: 'stap' as const }
+      : await welkNiveau([
+          ['env', () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL')],
+          ['vorige', () => $.fs.read(`${m}/LeanMap/laatstedenk`)],
+          ['settings', () => $.settings.read({ key: 'effortLevel' })],
+        ])
+
+  return { aan: n.denk === 'max', ...n }
+}
+// One log line per change, not one per message: whether the sentence went along, at which level, and where that level came from.
+let zinGelogd = ''
+const logZin = ($: EngineInterface, z: Zin) => {
+  const s = `${z.aan ? 1 : 0}|${z.denk}|${z.bron}`
+  if (s === zinGelogd) return
+  zinGelogd = s
+  void logRegel($, { k: 'zin', aan: z.aan ? 1 : 0, ...(z.denk ? { denk: logSoort(z.denk, 12) } : {}), bron: z.bron })
 }
 // The damage meter (schade.ts): how often the AI looked into what a shortening left out, and which part switched itself off.
 let schade: SchadeBoek = leegSchade()
@@ -1394,6 +1431,8 @@ export const register: Register = on => {
     tekenend = 0
     hulpModel.clear()
   uitNu = undefined
+  hoofdDenk = null
+  zinGelogd = ''
   openCache = null
   openGeschreven = ''
   gemeten.clear()
@@ -1505,6 +1544,7 @@ export const register: Register = on => {
   // Every answered request, of the main chat and of subagents: the dollars are counted from what the API reports.
   on('turn.step', async function* ($, e, next) {
     stappen.set(e.agentId ?? '', (stappen.get(e.agentId ?? '') ?? 0) + 1)
+    if (e.agentId === undefined) zieDenk($, e.effort)
     // A subagent's request that asks for more thinking than the limit goes out at the limit. A number, no level, the main chat, a fork: left alone.
     const g = e.agentId !== undefined && !vrij.has(e.agentId) && typeof e.effort === 'string' && !(await lees($).catch(() => true)) ? await leesDenk($) : ''
     const lager = g !== '' && (DENK[e.effort as string] ?? 0) > (DENK[g] ?? 9)
@@ -1604,6 +1644,21 @@ export const register: Register = on => {
     }
 
     return isWeg ? { isOffered: false } : r
+  }).catch(($, e, next) => next(e))
+
+  // The tournament sentence at the end of the system prompt, as `--append-system-prompt` put it when it was measured, at level max only.
+  // Made once per message of the person, before that message's requests; a subagent has its own prompt and never gets it.
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      if (Array.isArray(e.traits) && e.traits.includes('bare')) return r
+      const z = await zinNu($)
+      logZin($, z)
+
+      return z.aan ? { ...r, sections: metZin(r.sections) } : r
+    } catch {
+      return r
+    }
   }).catch(($, e, next) => next(e))
 
   // Beta, off unless LeanMap/indexbeeld holds 1: the memory index (MEMORY.md) is not carried as text in every request.
@@ -2319,6 +2374,7 @@ export const register: Register = on => {
     const isBesteedUit = await leesBesteedUit($)
     const warmMax = await leesWarm($)
     const isEenControle = await leesEenControle($)
+    const isToernooi = await leesToernooi($)
     const beeldNu = await leesBeeldKeuze($)
     const magBeeld = await magHier($, 'beeld')
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
@@ -2867,6 +2923,22 @@ export const register: Register = on => {
             'controle',
           )}
           {kaartje(
+            tr(`Zuinige instructie op denkniveau max: ${isUit ? 'uit (tokensaver staat uit)' : isToernooi ? 'aan' : 'uit'}`, `Lean instruction at thinking level max: ${isUit ? 'off (tokensaver is off)' : isToernooi ? 'on' : 'off'}`),
+            <Box flexDirection="column">
+              <Box>
+                <Button key="toernooizin-aan" {...optie(isToernooi, tr('aan', 'on'))} onPress={() => schrijf('toernooizin', '1')} />
+                <Button key="toernooizin-uit" {...optie(!isToernooi, tr('uit', 'off'))} onPress={() => schrijf('toernooizin', '0')} />
+              </Box>
+            </Box>,
+            <Text dimColor>
+              {tr(
+                'Staat de hoofdchat op denkniveau max, dan krijgt die een korte extra instructie: zo diep denken als de taak vraagt en alleen schrijven wat nodig is. Gemeten op 50 programmeertaken met Opus 5.5 op max (plugin 0.60.5): ruim de helft goedkoper dan met de plugin alleen, en alle 50 opgelost, net als zonder de instructie. Op denkniveau middel gaf hij geen meetbare winst; daarom alleen op max. Geldt vanaf je volgende bericht; bij het eerste bericht van een chat gaat de plugin uit van het denkniveau van de vorige chat.',
+                'When the main chat is at thinking level max, it gets a short extra instruction: think only as deeply as the task needs and write only what is needed. Measured on 50 programming tasks with Opus 5.5 at max (plugin 0.60.5): more than half cheaper than with the plugin alone, and all 50 solved, as without the instruction. At thinking level medium it gave no measurable gain, so max only. Applies from your next message; for the first message of a chat the plugin assumes the thinking level of the previous chat.',
+              )}
+            </Text>,
+            'toernooi',
+          )}
+          {kaartje(
             tr(`Model van hulpagents: ${naamModel(nu.hulpmodel)}`, `Subagent model: ${naamModel(nu.hulpmodel)}`),
             <Box flexDirection="column">
               <Box>
@@ -3222,6 +3294,7 @@ export const register: Register = on => {
             {rij('s-kaart', tr('Kaart', 'Map'), isUit || isKaartUit ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-besteed', tr('Uit handen geven', 'Hand off'), isUit || isBesteedUit === '' ? tr('uit', 'off') : isBesteedUit === 'opus' ? tr('aan Opus 5.5', 'to Opus 5.5') : tr('aan Sonnet', 'to Sonnet'))}
             {rij('s-controle', tr('Controles per bouw', 'Reviews per build'), !isUit && isEenControle ? tr('één', 'one') : tr('geen grens', 'no limit'))}
+            {rij('s-toernooi', tr('Zuinige instructie op max', 'Lean instruction at max'), isUit || !isToernooi ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-warm', tr('Cache warmhouden', 'Keep cache warm'), isUit || warmMax === 0 ? tr('uit', 'off') : tr(`hoogstens ${warmMax} keer per pauze`, `at most ${warmMax} ${warmMax === 1 ? 'time' : 'times'} per pause`))}
             {rij('s-model', tr('Model hulpagents', 'Subagent model'), naamModel(nu.hulpmodel))}
             {rij('s-denk', tr('Denkniveau hulpagents', 'Subagent thinking level'), naamDenk(nu.hulpdenken))}
