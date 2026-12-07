@@ -13,7 +13,8 @@ import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, isAbo, isDeel, isSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
-import { afschrijving, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesTegoed, leesWelkomUit, moetBijladen, saldo, schrijfAf, voegCode } from './tegoed'
+import { afschrijving, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
+import type { StandFout, StandUit, Tegoed } from './tegoed'
 import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
 import { staatAan, zetAan } from './bijwerk'
@@ -64,6 +65,47 @@ const map = async ($: EngineInterface) => {
 const bestand = async ($: EngineInterface) => `${await map($)}/LeanMap/off`
 // The language the person sees (taal.ts): the choice in LeanMap/taal, else Claude Code's own `language` setting, else English.
 const huisVan = async ($: EngineInterface) => (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
+// Per Claude account: the counters the panel adds up (savings, cash total, damage, look-back, per request, image reads) belong to the
+// account that made them. The account comes from the app (CLAUDE_CODE_ACCOUNT_UUID) or else from the login record; only a short hash of
+// it is kept. The files without a suffix are of the account named in LeanMap/eigenaar: the first account seen claims them, so a computer
+// with one account keeps its history. Any other account gets its own files, `<name>-a<hash>.json`. No account (API key): no suffix.
+const kortHash = (s: string) =>
+  [0x811c9dc5, 0x01000193]
+    .map(zaad => {
+      let h = zaad
+      for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0
+
+      return h.toString(16).padStart(8, '0')
+    })
+    .join('')
+let eigenNu: string | undefined
+const eigen = async ($: EngineInterface) => {
+  if (eigenNu !== undefined) return eigenNu
+  let uuid: unknown = await $.env.get('CLAUDE_CODE_ACCOUNT_UUID')
+  if (typeof uuid !== 'string' || !uuid) {
+    try {
+      const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || (await huisVan($))
+      uuid = (JSON.parse(await $.fs.read(`${cfg}/.claude.json`)) as { oauthAccount?: { accountUuid?: unknown } }).oauthAccount?.accountUuid
+    } catch {
+      uuid = ''
+    }
+  }
+  if (typeof uuid !== 'string' || !uuid) return (eigenNu = '')
+  const id = kortHash(uuid)
+  const pad = `${await map($)}/LeanMap/eigenaar`
+  let wie = ''
+  try {
+    wie = (await $.fs.read(pad)).trim()
+  } catch (e) {
+    if (/EBUSY|EPERM|EACCES|EAGAIN|locked|in use/i.test(String(e))) return '' // busy: ask again next time, claim nothing
+  }
+  if (!/^[0-9a-f]{16}$/.test(wie)) {
+    await $.fs.write(pad, id).catch(() => undefined)
+    wie = id
+  }
+
+  return (eigenNu = wie === id ? '' : `-a${id}`)
+}
 const taalPad = async ($: EngineInterface) => `${await map($)}/LeanMap/${TAAL_BESTAND}`
 const leesTaal = async ($: EngineInterface): Promise<Taal> => {
   const k = leesKeuze(await $.fs.read(await taalPad($)).catch(() => ''))
@@ -135,7 +177,7 @@ const laadKas = async ($: EngineInterface): Promise<Geld> => {
 }
 const leesTotaal = async ($: EngineInterface) => {
   try {
-    const o = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/geld.json`)) as { usd?: unknown; sinds?: unknown }
+    const o = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/geld${await eigen($)}.json`)) as { usd?: unknown; sinds?: unknown }
     if (Number.isFinite(o.usd) && typeof o.sinds === 'string') return { usd: o.usd as number, sinds: o.sinds }
   } catch {
     // first time
@@ -226,7 +268,7 @@ const echt = async ($: EngineInterface): Promise<Echt | null> => {
 /** Below this much credit the person is told once and the overview shows the buy button. */
 const BIJNA_OP = 0.5
 /** The credit as it counts here: only codes with a good proof. */
-const leesTegoedHier = async ($: EngineInterface) => echtTegoed(await leesTegoedRuw($), (await echt($)) ?? { codes: [], licentie: null })
+const leesTegoedHier = async ($: EngineInterface) => echtTegoed(await leesTegoedRuw($), (await echt($)) ?? { codes: [], licentie: null }, await $.clock.now())
 // Only while something is paid and this plan has to pay: with everything free there is nothing to take off.
 const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   const l = await licentie($)
@@ -236,9 +278,12 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   const abo = await leesAbo($)
   const r = schrijfAf(t, afschrijving(erbij, abo, planNu), await vandaag($))
   if (r.tegoed === t) return
-  // only what was taken off changes: the codes in the file stay as they are
-  await $.fs.write(await tegoedPad($), JSON.stringify({ ...(await leesTegoedRuw($)), af: r.tegoed.af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
+  // only what was taken off changes: the codes in the file stay as they are (v2: lokaalAf, sent on to the server by stuurAf)
+  const ruw = await leesTegoedRuw($)
+  if (ruw.v === 2) await $.fs.write(await tegoedPad($), JSON.stringify({ ...ruw, lokaalAf: r.tegoed.lokaalAf ?? 0, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
+  else await $.fs.write(await tegoedPad($), JSON.stringify({ ...ruw, af: r.tegoed.af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
   openWeg()
+  if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf)) void stuurAf($).catch(() => undefined)
   const voor = saldo(t)
   const na = saldo(r.tegoed)
   if (!r.isOp && voor >= BIJNA_OP && na < BIJNA_OP && na > 0) $.ui.toast(tr(`tokensaver.ai: je tegoed is bijna op (nog ${dollar(na)}). Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is nearly used up (${dollar(na)} left). Buy credit: ${koopAdres()}`))
@@ -253,6 +298,104 @@ const koop = async ($: EngineInterface) => {
   await $.ui.copy({ text: koopAdres() }).catch(() => null)
   $.ui.toast(tr(`Open ${koopAdres()} in je browser (het adres staat op je klembord).`, `Open ${koopAdres()} in your browser (the address is on your clipboard).`))
 }
+// Credit per account (tegoed.ts v2): the balance lives at the server. At the start of a session the plugin asks it (not waiting for
+// it); a v1 file is first moved to the account once (/tegoed/migreer) and kept as tegoed.v1.json. As long as the server does not know
+// these routes (404, or no connection while there is no v2 balance yet) nothing changes: the v1 file keeps working as before.
+let laatstAf = 0
+let standBezig = false
+let verlopenGemeld = false
+let teVeelGemeld = false
+/** Runs hooks/tegoed.mjs with a v2 command and reads its stand line; no answer counts as no connection. */
+const tegoedNode = async ($: EngineInterface, ...args: string[]): Promise<StandUit | StandFout> => {
+  const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, ...args], { timeoutMs: 60_000 }).catch(() => null)
+
+  return leesStandUit(r?.stdout ?? '')
+}
+/** A new balance into the file (read again first: another chat may have written meanwhile). */
+const neemStand = async ($: EngineInterface, u: StandUit, extra: (t: Tegoed) => Tegoed = x => x) => {
+  const nieuw = extra(pasStandToe(await leesTegoedRuw($), u))
+  const { verlopen: _weg, ...opslag } = nieuw
+  await $.fs.write(await tegoedPad($), JSON.stringify(opslag))
+  openWeg()
+  verlopenGemeld = false
+}
+const meldFout = ($: EngineInterface, u: StandFout) => {
+  if (u.teVeel && !teVeelGemeld) {
+    teVeelGemeld = true
+    $.ui.toast(`tokensaver.ai: ${u.fout}`)
+  }
+}
+/** The balance from the server (settling what was taken off here); the first time also the move of a v1 file. */
+const haalStand = async ($: EngineInterface) => {
+  if (!BETALEN_AAN || standBezig) return
+  standBezig = true
+  try {
+    const pad = await tegoedPad($)
+    const ruw = await leesTegoedRuw($)
+    if (ruw.v === 1 && ruw.codes.some(c => c.bewijs)) {
+      const u = await tegoedNode($, 'migreer', pad)
+      if (!('stand' in u) || u.stand === undefined) return meldFout($, u)
+      // read again: what was taken off meanwhile stays taken off here (naarV2)
+      const tekst = await $.fs.read(pad).catch(() => '')
+      const v1 = leesTegoed(tekst)
+      if (v1.v === 1) {
+        await $.fs.write(`${await map($)}/LeanMap/tegoed.v1.json`, tekst)
+        const { verlopen: _weg, ...opslag } = naarV2(v1, u)
+        await $.fs.write(pad, JSON.stringify(opslag))
+        openWeg()
+      }
+    }
+    const u = await tegoedNode($, 'tegoedstand', pad, await vandaag($))
+    if ('stand' in u && u.stand !== undefined) {
+      const was = await leesTegoedRuw($)
+      if (was.v === 1) {
+        // no credit yet on this computer (v1 without codes): the account model from now on; an existing file is kept as it was
+        const tekst = await $.fs.read(pad).catch(() => '')
+        if (tekst) await $.fs.write(`${await map($)}/LeanMap/tegoed.v1.json`, tekst)
+        const { verlopen: _weg, ...opslag } = naarV2(was, u)
+        await $.fs.write(pad, JSON.stringify(opslag))
+        openWeg()
+      } else await neemStand($, u)
+      return
+    }
+    meldFout($, u)
+    await meldVerlopen($)
+  } finally {
+    standBezig = false
+  }
+}
+/** An expired balance proof: only the free features until the server is reached again, said once. */
+const meldVerlopen = async ($: EngineInterface) => {
+  const t = await leesTegoedHier($)
+  if (t.v !== 2 || !t.verlopen || verlopenGemeld) return
+  verlopenGemeld = true
+  $.ui.toast(tr('tokensaver.ai: even verbinding nodig met de server van tokensaver.ai voor je tegoed; tot dan staan alleen de gratis onderdelen aan.', 'tokensaver.ai: a connection with the tokensaver.ai server is needed for your credit; until then only the free features are on.'))
+}
+/** Sends what was taken off here (v2). On failure it stays in lokaalAf and goes with the next send (the n makes it count once). At the
+ * end of a session a refusal for being too soon (429) is settled through /tegoed/stand instead, which has no such limit. */
+const stuurAf = async ($: EngineInterface, einde = false) => {
+  const t = await leesTegoedRuw($)
+  if (t.v !== 2 || !t.stand || !((t.lokaalAf ?? 0) > 0)) return
+  laatstAf = await $.clock.now()
+  const pad = await tegoedPad($)
+  const u = await tegoedNode($, 'af', pad, await vandaag($))
+  if (u.stand !== undefined) await neemStand($, u as StandUit)
+  else if (einde && (u as StandFout).wacht !== undefined) {
+    const w = await tegoedNode($, 'tegoedstand', pad, await vandaag($))
+    if (w.stand !== undefined) await neemStand($, w as StandUit)
+  }
+}
+/** Every round of the clock: send on when due; an expired proof asks the balance again (at most every AF_WACHT, as stuurAf). */
+const onderhoudTegoed = async ($: EngineInterface) => {
+  const t = await leesTegoedHier($)
+  if (t.v !== 2) return
+  const nu = await $.clock.now()
+  if (moetAfsturen(t, nu, laatstAf)) return stuurAf($)
+  if (t.verlopen && nu - laatstAf >= 5 * 60_000) {
+    laatstAf = nu
+    await haalStand($)
+  }
+}
 // The welcome credit: once per computer and Claude account (the server keeps both), asked by itself when something here has to be
 // paid for and there is neither credit nor a code. LeanMap/welkom marks that it was had or refused for good; a lost connection tries
 // again at the next start.
@@ -260,6 +403,25 @@ let welkomBezig = false
 const vraagWelkom = async ($: EngineInterface) => {
   if (!BETALEN_AAN || welkomBezig) return
   const merk = `${await map($)}/LeanMap/welkom`
+  // the account model: the server says whether this account had its welcome credit; only then and without credit it is asked
+  const v2 = await leesTegoedHier($)
+  if (v2.v === 2) {
+    if (v2.welkom !== false || !v2.stand || saldo(v2) > 0) return
+    const l2 = await licentie($)
+    if (!moetBetalen(l2, planVoor(await leesBron($).catch(() => ''), planNu))) return
+    welkomBezig = true
+    try {
+      const u = await tegoedNode($, 'welkom', await tegoedPad($))
+      if (u.stand !== undefined) {
+        await neemStand($, u as StandUit, x => ({ ...x, welkom: true }))
+        const na = saldo(await leesTegoedHier($))
+        if (na > 0) $.ui.toast(tr(`tokensaver.ai: welkomsttegoed ${dollar(na)}: hiermee staan de betaalde onderdelen aan.`, `tokensaver.ai: welcome credit ${dollar(na)}: this turns the paid parts on.`))
+      } else if ((u as StandFout).klaar) await $.fs.write(await tegoedPad($), JSON.stringify({ ...(await leesTegoedRuw($)), welkom: true }))
+    } finally {
+      welkomBezig = false
+    }
+    return
+  }
   if (await $.fs.read(merk).then(() => true, () => false)) return
   const l = await licentie($)
   if (!moetBetalen(l, planVoor(await leesBron($).catch(() => ''), planNu))) return
@@ -303,7 +465,9 @@ const bijlaadZoNodig = async ($: EngineInterface) => {
     if ('code' in u) {
       const v = voegCode(nieuw, u.code)
       if (!v.nieuw) return
-      await $.fs.write(pad, JSON.stringify(v.tegoed))
+      const st = nieuw.v === 2 && r ? leesStandUit(r.stdout) : null
+      if (st && st.stand !== undefined) await neemStand($, st as StandUit, x => voegCode(x, { ...u.code, bewijs: undefined }).tegoed)
+      else await $.fs.write(pad, JSON.stringify(v.tegoed))
       openWeg()
       $.ui.toast(tr(`tokensaver.ai: automatisch bijgeladen. ${dollar(u.code.betaald)} betaald, ${dollar(u.code.usd)} tegoed erbij.`, `tokensaver.ai: topped up automatically. ${dollar(u.code.betaald)} paid, ${dollar(u.code.usd)} credit added.`))
     } else if (u.uit && nieuw.bijladen) {
@@ -477,7 +641,7 @@ const logZin = ($: EngineInterface, z: Zin) => {
 // The damage meter (schade.ts): how often the AI looked into what a shortening left out, and which part switched itself off.
 let schade: SchadeBoek = leegSchade()
 let schadeVuil = false
-const schadePad = async ($: EngineInterface) => `${await map($)}/LeanMap/schade.json`
+const schadePad = async ($: EngineInterface) => `${await map($)}/LeanMap/schade${await eigen($)}.json`
 const leesSchade = async ($: EngineInterface): Promise<SchadeBoek> => {
   try {
     const j: unknown = JSON.parse(await $.fs.read(await schadePad($)))
@@ -665,7 +829,7 @@ const beginDelen = async ($: EngineInterface) => {
 
   return delen
 }
-const spaarPad = async ($: EngineInterface) => `${await map($)}/LeanMap/bespaard.json`
+const spaarPad = async ($: EngineInterface) => `${await map($)}/LeanMap/bespaard${await eigen($)}.json`
 // null: the book is there but could not be read whole (another chat was writing it). Then nothing is written: on 6 Dec 2026 such a read
 // came back empty and the whole book was written over with one booking. A book that is not there counts as new; one that is busy three times running too.
 let spaarMis = 0
@@ -732,7 +896,7 @@ const ijkAbo = async ($: EngineInterface) => {
   if (JSON.stringify(n) !== JSON.stringify(a)) await $.fs.write(await aboPad($), JSON.stringify(n))
 }
 // The look-back report (rapport.ts): a script reads the person's own chat logs of the last seven days; it can take half a minute.
-const terugPad = async ($: EngineInterface) => `${await map($)}/LeanMap/terugkijk.json`
+const terugPad = async ($: EngineInterface) => `${await map($)}/LeanMap/terugkijk${await eigen($)}.json`
 const leesTerug = async ($: EngineInterface) => leesTerugkijk(await $.fs.read(await terugPad($)).catch(() => ''))
 let terugBezig = false
 const rekenTerug = async ($: EngineInterface) => {
@@ -750,12 +914,12 @@ const rekenTerug = async ($: EngineInterface) => {
 }
 // What one request cost before the plugin and since (perverzoek.mjs over the person's own chat logs, at most once a day, in the background).
 // Information only: never added to the savings and never part of the share taken off the credit.
-const perVerzoekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/perverzoek.json`
+const perVerzoekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/perverzoek${await eigen($)}.json`
 const leesPV = async ($: EngineInterface) => leesPerVerzoek(await $.fs.read(await perVerzoekPad($)).catch(() => ''))
 // Reading files as images (beeld), counted since the start: how often, and the image tokens against the same text as tokens (calculated).
 const leesBeeldTel = async ($: EngineInterface) => {
   try {
-    const o = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/beeld-tel.json`)) as { n?: unknown; inG?: unknown; inZ?: unknown }
+    const o = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/beeld-tel${await eigen($)}.json`)) as { n?: unknown; inG?: unknown; inZ?: unknown }
     const [n, inG, inZ] = [o.n, o.inG, o.inZ]
 
     return typeof n === 'number' && typeof inG === 'number' && typeof inZ === 'number' && [n, inG, inZ].every(x => Number.isFinite(x) && x >= 0) && n > 0 ? { n, inG, inZ } : null
@@ -775,8 +939,9 @@ const perVerzoekBij = async ($: EngineInterface) => {
     pvBezig = false
   }
 }
-// A newer version on the website: looked up at most once a day, told once per version in a toast, and kept in the panel with the
-// command that updates it. Updating itself stays the person's own step.
+// A newer version on the website: looked up at the start of a chat and of a turn, at most once an hour. The plugin then installs it
+// itself with Claude Code's own plugin update (one try per version per day) and tells each open chat once how to load it: a running
+// chat keeps the version it started with until /reload-plugins or a restart. When installing fails, the old toast with the button stays.
 const versiePad = async ($: EngineInterface) => `${await map($)}/LeanMap/versie.json`
 const eigenVersie = async ($: EngineInterface) => {
   try {
@@ -787,20 +952,55 @@ const eigenVersie = async ($: EngineInterface) => {
     return ''
   }
 }
+let versieBezig = false
+let herlaadGemeld = ''
 const kijkVersie = async ($: EngineInterface) => {
-  const dag = await vandaag($)
-  const st = leesStand(await $.fs.read(await versiePad($)).catch(() => ''))
-  let nieuwste = st.nieuwste
-  let isGelezen = false // a failed look-up is tried again at the next start
-  if (st.dag !== dag) {
-    const r = await $.http.fetch(VERSIE, { timeoutMs: 10_000 }).catch(() => null)
-    const v = r?.ok ? leesNieuwste(r.text) : ''
-    if (v) [nieuwste, isGelezen] = [v, true]
+  if (versieBezig) return
+  versieBezig = true
+  try {
+    const nu = await $.clock.now()
+    const dag = dagVan(nu)
+    const ruw = await $.fs.read(await versiePad($)).catch(() => '')
+    const st = leesStand(ruw)
+    let meer: { t?: unknown; gezet?: unknown; poging?: unknown } = {}
+    try {
+      meer = JSON.parse(ruw) as typeof meer
+    } catch {
+      // no file yet
+    }
+    let t = typeof meer.t === 'number' ? meer.t : 0
+    let gezet = typeof meer.gezet === 'string' ? meer.gezet : ''
+    let poging = typeof meer.poging === 'string' ? meer.poging : ''
+    let nieuwste = st.nieuwste
+    let isGelezen = false // a failed look-up is tried again at the next start
+    if (st.dag !== dag || nu - t >= 3_600_000) {
+      const r = await $.http.fetch(VERSIE, { timeoutMs: 10_000 }).catch(() => null)
+      const v = r?.ok ? leesNieuwste(r.text) : ''
+      if (v) [nieuwste, isGelezen, t] = [v, true, nu]
+    }
+    const tekst = versieTekst(await eigenVersie($), nieuwste)
+    let isGeprobeerd = false
+    if (tekst !== null && gezet !== nieuwste && poging !== `${nieuwste}|${dag}`) {
+      isGeprobeerd = true
+      poging = `${nieuwste}|${dag}`
+      const cl = (await $.env.get('CLAUDE_CODE_EXECPATH')) || 'claude'
+      const een = await $.process.run([cl, 'plugin', 'marketplace', 'update', 'tokensaver-ai'], { timeoutMs: 120_000 }).catch(() => null)
+      const twee = een?.exitCode === 0 ? await $.process.run([cl, 'plugin', 'update', 'tokensaver-ai@tokensaver-ai'], { timeoutMs: 120_000 }).catch(() => null) : null
+      if (twee?.exitCode === 0) gezet = nieuwste
+    }
+    const isGezet = tekst !== null && gezet === nieuwste
+    const melden = tekst !== null && !isGezet && st.gemeld !== nieuwste
+    if (isGezet && herlaadGemeld !== nieuwste) {
+      herlaadGemeld = nieuwste
+      $.ui.toast(
+        `tokensaver.ai: ${tr(`versie ${nieuwste} is geïnstalleerd. Typ /reload-plugins om hem in deze chat te laden (of start de chat opnieuw).`, `version ${nieuwste} is installed. Type /reload-plugins to load it in this chat (or restart the chat).`)}`,
+      )
+    }
+    if (melden) $.ui.toast(`tokensaver.ai: ${tekst} ${tr('Bijwerken: knop in /tokensaver instellingen.', 'To update: button in /tokensaver settings.')}`)
+    if (isGelezen || melden || isGeprobeerd) await $.fs.write(await versiePad($), JSON.stringify({ dag: isGelezen ? dag : st.dag, nieuwste, gemeld: melden ? nieuwste : st.gemeld, t, gezet, poging }))
+  } finally {
+    versieBezig = false
   }
-  const tekst = versieTekst(await eigenVersie($), nieuwste)
-  const melden = tekst !== null && st.gemeld !== nieuwste
-  if (melden) $.ui.toast(`tokensaver.ai: ${tekst} ${tr('Bijwerken: knop in /tokensaver instellingen.', 'To update: button in /tokensaver settings.')}`)
-  if (isGelezen || melden) await $.fs.write(await versiePad($), JSON.stringify({ dag: isGelezen ? dag : st.dag, nieuwste, gemeld: melden ? nieuwste : st.gemeld }))
 }
 // The very first start on this computer (no cash book and no report yet): the report is made once, in the background, and shown in one line.
 const eersteStart = async ($: EngineInterface) => {
@@ -837,7 +1037,7 @@ const tel = ($: EngineInterface, voor: number, na: number, soort: 'kort' | 'star
   rij = rij.then(async () => {
     const m = await map($)
     const id = (await $.session.id()).replace(/[^\w-]/g, '').slice(0, 40)
-    for (const pad of [`${m}/LeanMap/${soort}-${id}.json`, `${m}/LeanMap/${soort}.json`]) {
+    for (const pad of [`${m}/LeanMap/${soort}-${id}.json`, `${m}/LeanMap/${soort}${soort === 'beeld-tel' ? await eigen($) : ''}.json`]) {
       let t = { n: 0, inG: 0, inZ: 0 }
       try {
         const o = JSON.parse(await $.fs.read(pad)) as typeof t
@@ -943,14 +1143,14 @@ const bewaarKas = ($: EngineInterface) => {
     // every chat writes this file; one that cannot be read right now (another chat is halfway writing it) is not started over at once: the
     // amount not yet added stays in g.usd - inTotaal and goes in next time. Only a file still unreadable three times in a row starts over.
     const heel = await leesTotaal($)
-    if (!heel && (await $.fs.read(`${m}/LeanMap/geld.json`).then(() => true, () => false)) && ++totaalMis < 3) {
+    if (!heel && (await $.fs.read(`${m}/LeanMap/geld${await eigen($)}.json`).then(() => true, () => false)) && ++totaalMis < 3) {
       vuil = true // tried again on the next round
 
       return
     }
     totaalMis = 0
     const t = heel ?? { usd: 0, sinds: g.sinds }
-    await $.fs.write(`${m}/LeanMap/geld.json`, JSON.stringify({ usd: t.usd + g.usd - inTotaal, sinds: t.sinds }))
+    await $.fs.write(`${m}/LeanMap/geld${await eigen($)}.json`, JSON.stringify({ usd: t.usd + g.usd - inTotaal, sinds: t.sinds }))
     inTotaal = g.usd
   }).catch(() => undefined)
 
@@ -1614,6 +1814,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     beurtBegin.set(e.agentId ?? '', stappen.get(e.agentId ?? '') ?? 0)
     if (e.agentId === undefined) {
+      void kijkVersie($).catch(() => undefined)
       await logInstelling($).catch(() => undefined) // a setting changed between turns is in the log before the requests it applies to
       bezig = true
       warmGedaan = 0
@@ -2117,7 +2318,8 @@ export const register: Register = on => {
     await logInstelling($).catch(() => undefined)
     if (beeldTool) void logRegel($, promptRegel(undefined, 'beeld-tool', BEELD_TEKST.length + JSON.stringify(BEELD_SCHEMA).length))
     void eersteStart($).catch(() => undefined)
-    void vraagWelkom($).catch(() => undefined)
+    // the balance first (it may say the welcome was had), then the welcome; neither is waited for
+    void haalStand($).catch(() => undefined).then(() => vraagWelkom($)).catch(() => undefined)
     void perVerzoekBij($).catch(() => undefined)
     void kijkVersie($).catch(() => undefined)
     if (!nu) await hervat($).catch(() => undefined)
@@ -2128,6 +2330,7 @@ export const register: Register = on => {
       await bewaarSpaar($).catch(() => undefined)
       await bewaarSchade($).catch(() => undefined)
       await laadVanzelf($).catch(() => undefined)
+      void onderhoudTegoed($).catch(() => undefined)
       await leesTaal($).catch(() => undefined)
       const later = await leesVers($)
       if (later !== (await read($, uit))) {
@@ -2143,7 +2346,8 @@ export const register: Register = on => {
   })
   // What is still in memory of the log book goes to disk when the session ends (at most 2 seconds).
   on('session.end', async ($, e, next) => {
-    await Promise.race([bewaarLog($), $.clock.sleep(2000).catch(() => undefined)])
+    // and what was taken off here goes to the server (tegoed per account), within the same wait
+    await Promise.race([Promise.all([bewaarLog($), stuurAf($, true).catch(() => undefined)]), $.clock.sleep(2000).catch(() => undefined)])
 
     return next(e)
   })
@@ -2173,10 +2377,33 @@ export const register: Register = on => {
           return { text: tr('Deze licentie is niet geldig op deze computer.', 'This licence is not valid on this computer.') }
         }
         // the server binds the code to this computer and signs that; another computer is refused
-        const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'activeer', code], { timeoutMs: 30_000 })
+        const ruwNu = await leesTegoedRuw($)
+        const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'activeer', code, ...(ruwNu.v === 2 ? [await tegoedPad($)] : [])], { timeoutMs: 30_000 })
         const c = r.exitCode === 0 ? leesCodeUit(r.stdout) : null
         if (!c?.bewijs) return { text: r.stderr.trim() || tr('Deze code is niet geldig.', 'This code is not valid.') }
-        const v = voegCode(await leesTegoedRuw($), c)
+        // the account model: the credit is on the account now; the answer brings the new balance
+        const st = ruwNu.v === 2 ? leesStandUit(r.stdout) : null
+        if (st && st.stand !== undefined) {
+          const bl2 = leesBijladenUit(r.stdout)
+          const isNieuw = !/"nieuw":false/.test(r.stdout)
+          await neemStand($, st as StandUit, x => {
+            const metCode = voegCode(x, { id: c.id, usd: c.usd, betaald: c.betaald, d: c.d }).tegoed
+            return bl2 ? { ...metCode, bijladen: bl2 } : metCode
+          })
+          const som = dollar(saldo(await leesTegoedHier($)))
+          const auto2 = bl2
+            ? tr(` Automatisch bijladen staat aan: ${dollar(bl2.bedrag)} erbij zodra je tegoed onder ${dollar(bl2.onder)} komt, hoogstens ${dollar(bl2.maand)} per maand. Uitzetten kan in de instellingen.`, ` Automatic top-up is on: ${dollar(bl2.bedrag)} is added when your credit drops below ${dollar(bl2.onder)}, at most ${dollar(bl2.maand)} a month. You can turn it off in the settings.`)
+            : ''
+          if (!isNieuw) return { text: tr(`Deze code staat al op je account. Tegoed: ${som}.${auto2}`, `This code is already on your account. Credit: ${som}.${auto2}`) }
+
+          return {
+            text: tr(
+              `Tegoed toegevoegd: ${dollar(c.usd)}${c.usd > c.betaald ? ` (betaald ${dollar(c.betaald)}, de rest is korting)` : ''}. Totaal tegoed op je account: ${som}.${auto2}`,
+              `Credit added: ${dollar(c.usd)}${c.usd > c.betaald ? ` (paid ${dollar(c.betaald)}, the rest is a discount)` : ''}. Total credit on your account: ${som}.${auto2}`,
+            ),
+          }
+        }
+        const v = voegCode(ruwNu, c)
         // bought with automatic top-ups: the server handed out this computer's right to ask for them
         const bl = leesBijladenUit(r.stdout)
         const auto = bl
@@ -2437,7 +2664,11 @@ export const register: Register = on => {
     // the credit at the top of every tab wherever it is charged, so nobody has to look for it on the settings tab
     const tegoedKop =
       BETALEN_AAN && moetBetalen(lic, planVoor(bron, planNu))
-        ? tr(`tegoed $${tegoedNu.toFixed(2).replace('.', ',')}${welkomNu ? ' (welkomsttegoed)' : ''}`, `credit $${tegoedNu.toFixed(2)}${welkomNu ? ' (welcome credit)' : ''}`)
+        ? tegoedHier.v === 2 && tegoedHier.verlopen
+          ? tr('tegoed: even verbinding nodig met de server', 'credit: a connection with the server is needed')
+          : tegoedHier.v === 2 && tegoedHier.computers !== undefined && tegoedHier.computers > 0
+            ? tr(`tegoed $${tegoedNu.toFixed(2).replace('.', ',')} (account, ${tegoedHier.computers} ${tegoedHier.computers === 1 ? 'computer' : 'computers'})`, `credit $${tegoedNu.toFixed(2)} (account, ${tegoedHier.computers} ${tegoedHier.computers === 1 ? 'computer' : 'computers'})`)
+            : tr(`tegoed $${tegoedNu.toFixed(2).replace('.', ',')}${welkomNu ? ' (welkomsttegoed)' : ''}`, `credit $${tegoedNu.toFixed(2)}${welkomNu ? ' (welcome credit)' : ''}`)
         : ''
     // the technique shut for want of credit, or nearly so: at the top of the overview, with the button to buy
     const openNuHier = await openHier($).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
@@ -2602,12 +2833,14 @@ export const register: Register = on => {
             <Text bold>tokensaver.ai</Text>
             <Text dimColor>{isUit ? tr('staat uit', 'is off') : tr('staat aan', 'is on')}</Text>
           </Box>
-          <Box gap={1}>
-            {tegoedKop && <Text>{tegoedKop}</Text>}
-            {tegoedKop && dezeVersie && <Text dimColor>·</Text>}
-            <Text dimColor>{dezeVersie ? tr(`versie ${dezeVersie}`, `version ${dezeVersie}`) : ''}</Text>
-          </Box>
+          <Text dimColor>{dezeVersie ? tr(`versie ${dezeVersie}`, `version ${dezeVersie}`) : ''}</Text>
         </Box>
+        {/* the credit on a line of its own: beside the name it broke into pieces in a narrow pane */}
+        {tegoedKop && (
+          <Box>
+            <Text>{tegoedKop}</Text>
+          </Box>
+        )}
         {nieuweVersie && (
           <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="warning" paddingX={1}>
             <Text color="warning">{nieuweVersie}</Text>
@@ -2638,14 +2871,17 @@ export const register: Register = on => {
         </Text>
       </Box>
     )
-    // one figure of the three under the total: what it is, the figure, and what it means
-    const cijfer = (sleutel: string, label: string, [groot, klein]: [string, string], kleur?: 'success') => (
-      <Box key={sleutel} flexDirection="column" minWidth={16}>
-        <Text dimColor>{label}</Text>
+    // a line of the savings card: what it is with its note under it on the left, the amount in bold on the right.
+    // No fixed widths, so it stays a clean two-column list in a narrow pane too.
+    const regel = (sleutel: string, label: string, klein: string, bedrag: string, kleur?: 'success') => (
+      <Box key={sleutel} justifyContent="space-between" gap={2}>
+        <Box flexDirection="column">
+          <Text>{label}</Text>
+          {klein !== '' && <Text dimColor>{klein}</Text>}
+        </Box>
         <Text bold color={kleur}>
-          {groot}
+          {bedrag}
         </Text>
-        {klein !== '' && <Text dimColor>{klein}</Text>}
       </Box>
     )
 
@@ -3108,14 +3344,7 @@ export const register: Register = on => {
               </Box>
             )}
             <Box marginTop={1} flexDirection="column">
-              {spaarRijen.map(([k, l, v, soort]) => (
-                <Box key={k}>
-                  <Box width={40}>
-                    <Text>{l}</Text>
-                  </Box>
-                  <Text>{Math.abs(v) < 0.005 ? '–' : `${dollar(v)} ${soort}`}</Text>
-                </Box>
-              ))}
+              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, soort, dollar(v))))}
               {pv && pvVerschil > 0 && rest >= 0.005 && (
                 <Text dimColor>
                   {tr(
@@ -3125,17 +3354,18 @@ export const register: Register = on => {
                 </Text>
               )}
             </Box>
-            <Box marginTop={1} gap={3} flexWrap="wrap">
-              {pv && pvVerschil > 0 && pvWeek !== null && pvVandaag !== null
-                ? [
-                    cijfer('b-week', tr('Totaal bespaard, laatste 7 dagen', 'Total saved, last 7 days'), totaalDelen(pvWeek, sb.week)),
-                    cijfer('b-vandaag', tr('Totaal bespaard vandaag', 'Total saved today'), totaalDelen(pvVandaag, sb.vandaag)),
-                  ]
-                : [
-                    cijfer('b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling))),
-                    cijfer('b-vandaag', tr('Bespaard vandaag', 'Saved today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling))),
-                  ]}
-              {pv && cijfer('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), [pv.kop, pv.van], 'success')}
+            <Box marginTop={1} flexDirection="column">
+              {(pv && pvVerschil > 0 && pvWeek !== null && pvVandaag !== null
+                ? ([
+                    ['b-week', tr('Totaal bespaard, laatste 7 dagen', 'Total saved, last 7 days'), totaalDelen(pvWeek, sb.week)],
+                    ['b-vandaag', tr('Totaal bespaard vandaag', 'Total saved today'), totaalDelen(pvVandaag, sb.vandaag)],
+                  ] as [string, string, [string, string]][])
+                : ([
+                    ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling))],
+                    ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling))],
+                  ] as [string, string, [string, string]][])
+              ).map(([k, l, [groot, klein]]) => regel(k, l, klein, groot))}
+              {pv && regel('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), pv.van, pv.kop, 'success')}
             </Box>
           </Box>,
           <Box flexDirection="column">

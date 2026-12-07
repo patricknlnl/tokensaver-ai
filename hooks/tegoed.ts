@@ -3,6 +3,10 @@
 // the paid features close, everything free keeps working. Codes are signed by the seller; hooks/tegoed.mjs checks the signature.
 // Each code is bound to one computer by the server; its proof (`bewijs`, a signed activation) is checked by hooks/tegoed.mjs, and only
 // codes with a good proof count (`echt`). Not tamper-proof: what was taken off (`af`) lives on this machine, like any local licence.
+// From 0.61.0 (v2, tegoed per account) the credit lives on the Claude account at the server: the file keeps the last signed balance
+// (`stand`, a ts2 proof checked by hooks/tegoed.mjs) and what was taken off here since (`lokaalAf`), sent on every 5 minutes, from
+// AF_DREMPEL, and at the end of a session. The credit here = stand.saldo - lokaalAf, and only while the proof's time has not passed.
+// A v1 file stays readable and keeps working as before until the server knows the account routes.
 import { leesLicentie } from './licentie'
 import type { Licentie } from './licentie'
 import { AANDEEL, grondslag, spaarBeeld, standaardPrijs } from './spaar'
@@ -15,7 +19,36 @@ import type { Abo, SpaarBoek } from './spaar'
 export type Code = { id: string; usd: number; betaald: number; d: string; bewijs?: string }
 /** `af`: dollars taken off so far. `opGemeld`: the 'credit used up' message was given for the current credit. `perDag`: what was
  * taken off per day (the last DAGEN_BEWAARD days), to say how long the credit lasts. */
-export type Tegoed = { v: 1; codes: Code[]; af: number; opGemeld: boolean; perDag?: Record<string, number>; bijladen?: Bijladen }
+export type Tegoed = {
+  v: 1 | 2
+  codes: Code[]
+  af: number
+  opGemeld: boolean
+  perDag?: Record<string, number>
+  bijladen?: Bijladen
+  /** v2: the account key the balance is of (hash, or "m:" + computer). */
+  account?: string
+  /** v2: the last balance the server signed. */
+  stand?: TegoedStand
+  /** v2: dollars taken off here since that balance, not yet settled by the server. */
+  lokaalAf?: number
+  /** v2, unsigned, from the server: computers on the account; whether the account had its welcome credit. */
+  computers?: number
+  welkom?: boolean
+  /** v2, worked out (never stored): the proof's time has passed. */
+  verlopen?: boolean
+}
+/** A balance signed by the server (ts2): dollars on the account, valid until `tot`, its number `n`, the proof itself. */
+export type TegoedStand = { saldo: number; tot: string; n: number; bewijs: string }
+/** What hooks/tegoed.mjs prints after tegoedstand, af, migreer, welkom (v2): a new balance, or why not. `geen`: the server does not know
+ * the account routes or cannot be reached (stay on v1). `teVeel`: a sixth computer on the account. */
+export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; computers?: number; welkom?: boolean; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
+export type StandFout = { fout: string; geen: boolean; teVeel: boolean; klaar: boolean; wacht?: number; stand?: undefined }
+/** Send what was taken off here from this much on, or when the last send is this long ago. */
+export const AF_DREMPEL = 0.25
+export const AF_WACHT = 5 * 60_000
+/** A proof still counts this long after its time (clocks differ a little). */
+export const SPELING_MS = 10 * 60_000
 /** Automatic top-ups, chosen when buying: below `onder` dollars of credit the server pays `bedrag` again with the kept card, at most
  * `maand` a month. `abo` and `sleutel` name this computer's right to ask (hooks/tegoed.mjs bijladen). `laatst`: when the plugin last
  * asked (ms); `fout`: why it went off. */
@@ -26,6 +59,12 @@ export const BIJLAAD_WACHT = 60 * 60_000
 export const leegTegoed = (): Tegoed => ({ v: 1, codes: [], af: 0, opGemeld: false })
 
 const getal = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const r6 = (x: number) => Math.round(x * 1e6) / 1e6
+const isStand = (x: unknown): x is TegoedStand => {
+  const s = x as Partial<TegoedStand> | null
+
+  return !!s && typeof s === 'object' && getal(s.saldo) && s.saldo >= 0 && typeof s.tot === 'string' && Number.isInteger(s.n) && (s.n as number) > 0 && typeof s.bewijs === 'string'
+}
 export const leesBijladen = (x: unknown): Bijladen | null => {
   const b = x as Partial<Bijladen> | null
   if (!b || typeof b !== 'object' || typeof b.abo !== 'string' || !/^[\w-]{4,64}$/.test(b.abo) || typeof b.sleutel !== 'string' || !/^[\w-]{20,100}$/.test(b.sleutel)) return null
@@ -50,6 +89,7 @@ export const isCode = (x: unknown): x is Code => {
 export const leesTegoed = (tekst: string): Tegoed => {
   try {
     const o = JSON.parse(tekst) as Partial<Tegoed> | null
+    if (o && o.v === 2) return leesV2(o)
     if (!o || o.v !== 1 || !Array.isArray(o.codes) || !getal(o.af)) return leegTegoed()
 
     const perDag = Object.fromEntries(Object.entries(o.perDag && typeof o.perDag === 'object' ? o.perDag : {}).filter(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && getal(n) && n > 0))
@@ -61,8 +101,30 @@ export const leesTegoed = (tekst: string): Tegoed => {
     return leegTegoed()
   }
 }
-export const totaal = (t: Tegoed) => t.codes.reduce((s, c) => s + c.usd, 0)
-export const saldo = (t: Tegoed) => Math.max(0, Math.round((totaal(t) - t.af) * 1e6) / 1e6)
+const leesV2 = (o: Partial<Tegoed>): Tegoed => {
+  const perDag = Object.fromEntries(Object.entries(o.perDag && typeof o.perDag === 'object' ? o.perDag : {}).filter(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && getal(n) && n > 0))
+  const bijladen = leesBijladen(o.bijladen)
+
+  return {
+    v: 2,
+    codes: Array.isArray(o.codes) ? o.codes.filter(isCode) : [],
+    af: 0,
+    opGemeld: o.opGemeld === true,
+    lokaalAf: getal(o.lokaalAf) && o.lokaalAf > 0 ? r6(o.lokaalAf) : 0,
+    ...(typeof o.account === 'string' && o.account ? { account: o.account } : {}),
+    ...(isStand(o.stand) ? { stand: { saldo: o.stand.saldo, tot: o.stand.tot, n: o.stand.n, bewijs: o.stand.bewijs } } : {}),
+    ...(Number.isInteger(o.computers) && (o.computers as number) >= 0 ? { computers: o.computers } : {}),
+    ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
+    ...(Object.keys(perDag).length ? { perDag } : {}),
+    ...(bijladen ? { bijladen } : {}),
+  }
+}
+/** A v2 balance proof whose time (plus SPELING_MS) has passed at `nu`. */
+export const isVerlopen = (s: { tot: string }, nu: number) => !(nu <= Date.parse(s.tot) + SPELING_MS)
+export const totaal = (t: Tegoed) => (t.v === 2 ? (t.stand?.saldo ?? 0) : t.codes.reduce((s, c) => s + c.usd, 0))
+/** v2: the signed balance less what was taken off here, nought without a balance or when its proof has expired. */
+export const saldo = (t: Tegoed) =>
+  t.v === 2 ? (t.stand && !t.verlopen ? Math.max(0, r6(t.stand.saldo - (t.lokaalAf ?? 0))) : 0) : Math.max(0, Math.round((totaal(t) - t.af) * 1e6) / 1e6)
 
 /** A code is used once: the same id again changes nothing. A new code makes the 'used up' message possible again. */
 export const voegCode = (t: Tegoed, c: Code): { tegoed: Tegoed; nieuw: boolean } =>
@@ -81,6 +143,14 @@ export const afschrijving = (erbij: SpaarBoek, abo: Abo, plan: string): number =
  * the message was not given yet. */
 export const schrijfAf = (t: Tegoed, bedrag: number, dag?: string): { tegoed: Tegoed; isOp: boolean } => {
   if (!(bedrag > 0) || saldo(t) <= 0) return { tegoed: t, isOp: false }
+  if (t.v === 2) {
+    const deel = Math.min(saldo(t), bedrag)
+    const perDag2 = dag ? boekDag(t.perDag ?? {}, dag, deel) : t.perDag
+    const n2 = { ...t, lokaalAf: r6((t.lokaalAf ?? 0) + deel), ...(perDag2 ? { perDag: perDag2 } : {}) }
+    const isOp2 = saldo(n2) <= 0 && !t.opGemeld
+
+    return { tegoed: isOp2 ? { ...n2, opGemeld: true } : n2, isOp: isOp2 }
+  }
   const af = Math.min(totaal(t), t.af + bedrag)
   const perDag = dag ? boekDag(t.perDag ?? {}, dag, af - t.af) : t.perDag
   const n = { ...t, af, ...(perDag ? { perDag } : {}) }
@@ -162,20 +232,98 @@ export const leesCodeUit = (stdout: string): Code | null => {
   }
 }
 /** What `tegoed.mjs alles` found really signed for this computer: the codes (amounts as signed) and the licence, if any. */
-export type Echt = { codes: Code[]; licentie: Licentie | null }
+/** `stand` (v2 files only): the file's balance proof as checked for this account and computer, null when it is not good. */
+export type Echt = { codes: Code[]; licentie: Licentie | null; stand?: { saldo: number; tot: string; n: number } | null }
 export const leesEchtUit = (stdout: string): Echt | null => {
   try {
-    const o = JSON.parse(stdout.trim()) as { codes?: unknown; licentie?: unknown } | null
+    const o = JSON.parse(stdout.trim()) as { codes?: unknown; licentie?: unknown; stand?: { saldo?: unknown; tot?: unknown; n?: unknown } | null } | null
     if (!o || !Array.isArray(o.codes)) return null
+    const st = o.stand && getal(o.stand.saldo) && typeof o.stand.tot === 'string' && Number.isInteger(o.stand.n) ? { saldo: o.stand.saldo, tot: o.stand.tot, n: o.stand.n as number } : null
 
-    return { codes: o.codes.filter(isCode), licentie: o.licentie && typeof o.licentie === 'object' ? leesLicentie(JSON.stringify(o.licentie)) : null }
+    return { codes: o.codes.filter(isCode), licentie: o.licentie && typeof o.licentie === 'object' ? leesLicentie(JSON.stringify(o.licentie)) : null, ...('stand' in o ? { stand: st } : {}) }
   } catch {
     return null
   }
 }
 /** The credit as it counts: only the stored codes that were found signed, with their signed amounts. */
-export const echtTegoed = (t: Tegoed, e: Echt): Tegoed => {
+export const echtTegoed = (t: Tegoed, e: Echt, nu?: number): Tegoed => {
+  // v2: the balance counts only as node found it signed for this account and computer (amount and time as signed), and not expired;
+  // the codes are only shown
+  if (t.v === 2) {
+    const g = e.stand
+    if (!t.stand || !g || g.n !== t.stand.n) {
+      const { stand: _weg, ...rest } = t
+      return rest
+    }
+    const stand = { ...t.stand, saldo: g.saldo, tot: g.tot }
+
+    return { ...t, stand, verlopen: nu !== undefined && isVerlopen(stand, nu) }
+  }
   const goed = new Map(e.codes.map(c => [c.id, c]))
 
   return { ...t, codes: t.codes.flatMap(c => (goed.has(c.id) ? [{ ...c, ...goed.get(c.id), bewijs: c.bewijs }] : [])) }
 }
+/** The line hooks/tegoed.mjs prints after tegoedstand, af, migreer or welkom on a v2 file: a new balance, or why not. */
+export const leesStandUit = (stdout: string): StandUit | StandFout => {
+  try {
+    const o = JSON.parse(stdout.trim()) as Partial<StandUit> & { fout?: unknown; geen?: unknown; teVeel?: unknown; klaar?: unknown; wacht?: unknown }
+    const st = o?.stand as Partial<StandUit['stand']> | undefined
+    if (o && isStand(st) && typeof st.a === 'string') {
+      const b = o.bijladen
+
+      return {
+        stand: { saldo: st.saldo, tot: st.tot, n: st.n, bewijs: st.bewijs, a: st.a },
+        verrekend: getal(o.verrekend) && o.verrekend > 0 ? o.verrekend : 0,
+        ...(Number.isInteger(o.computers) ? { computers: o.computers } : {}),
+        ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
+        ...(b && getal(b.bedrag) && getal(b.onder) && getal(b.maand) ? { bijladen: { bedrag: b.bedrag, onder: b.onder, maand: b.maand, aan: b.aan !== false } } : {}),
+        ...(getal(o.af) ? { af: o.af } : {}),
+      }
+    }
+    if (o && typeof o.fout === 'string') return { fout: o.fout, geen: o.geen === true, teVeel: o.teVeel === true, klaar: o.klaar === true, ...(getal(o.wacht) ? { wacht: o.wacht } : {}) }
+  } catch {
+    // below
+  }
+
+  return { fout: t('De server gaf geen antwoord over het tegoed.', 'The server gave no answer about the credit.'), geen: true, teVeel: false, klaar: false }
+}
+/**
+ * Takes a new balance into the file. Only a newer proof (higher n) replaces the balance and settles `verrekend` off what was taken off
+ * here: a repeated answer changes nothing twice. A balance of another account (the person signed in with another one) replaces it
+ * all; what was taken off here for the old account is dropped.
+ */
+export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
+  const ander = t.v !== 2 || t.account !== u.stand.a
+  const isNieuwer = ander || !t.stand || u.stand.n > t.stand.n
+  const naastHier = {
+    ...(u.computers !== undefined ? { computers: u.computers } : {}),
+    ...(u.welkom !== undefined ? { welkom: u.welkom } : {}),
+    ...(u.bijladen && t.bijladen ? { bijladen: { ...t.bijladen, ...u.bijladen } } : {}),
+  }
+  if (!isNieuwer) return { ...t, ...naastHier }
+  const { a: _a, ...stand } = u.stand
+  const lokaalAf = ander ? 0 : Math.max(0, r6((t.lokaalAf ?? 0) - u.verrekend))
+  const { verlopen: _v, ...rest } = t
+  const n: Tegoed = { ...rest, v: 2, af: 0, account: u.stand.a, stand, lokaalAf, ...naastHier }
+
+  // more credit than before (a code, a top-up, the welcome): the 'used up' message may come again
+  return saldo(n) > 0 && saldo(n) > saldo(t) ? { ...n, opGemeld: false } : n
+}
+/** A v1 file to v2 after its codes moved to the account: the codes stay for the overview (without their proofs), what was taken
+ * off after the move was sent (`u.af`) stays as taken off here. */
+export const naarV2 = (v1: Tegoed, u: StandUit): Tegoed => {
+  const basis: Tegoed = {
+    v: 2,
+    codes: v1.codes.map(({ bewijs: _b, ...c }) => c),
+    af: 0,
+    opGemeld: false,
+    lokaalAf: 0,
+    ...(v1.perDag ? { perDag: v1.perDag } : {}),
+    ...(v1.bijladen ? { bijladen: v1.bijladen } : {}),
+  }
+  const n = pasStandToe(basis, u)
+
+  return u.af !== undefined && v1.af > u.af ? { ...n, lokaalAf: r6((n.lokaalAf ?? 0) + v1.af - u.af) } : n
+}
+/** Time to send what was taken off here: v2, something to send, and from AF_DREMPEL or AF_WACHT after the last send (`laatst`, ms). */
+export const moetAfsturen = (t: Tegoed, nu: number, laatst: number) => t.v === 2 && !!t.stand && (t.lokaalAf ?? 0) > 0 && ((t.lokaalAf ?? 0) >= AF_DREMPEL || nu - laatst >= AF_WACHT)
