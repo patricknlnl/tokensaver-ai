@@ -1,6 +1,6 @@
 {
   "name": "tokensaver-ai",
-  "version": "0.60.9",
+  "version": "0.60.10",
   "types": "./types/index.d.ts",
   "description": "tokensaver.ai: fewer tokens for coding agents when browsing, reading long files and earlier chats, and running commands.",
   "displayName": "tokensaver.ai"

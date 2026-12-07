@@ -6,6 +6,7 @@
 import { leesLicentie } from './licentie'
 import type { Licentie } from './licentie'
 import { AANDEEL, grondslag, spaarBeeld, standaardPrijs } from './spaar'
+import { dollar } from './geld'
 import { t } from './taal'
 import type { Abo, SpaarBoek } from './spaar'
 
@@ -147,7 +148,7 @@ export const bijladenTekst = (b: Bijladen | undefined) =>
   !b
     ? t('uit; aanzetten doe je bij Tegoed kopen', 'off; turn it on under Buy credit')
     : b.aan
-      ? t(`aan: $${b.bedrag} erbij onder $${b.onder}, hoogstens $${b.maand} per maand`, `on: $${b.bedrag} added below $${b.onder}, at most $${b.maand} a month`)
+      ? t(`aan: ${dollar(b.bedrag)} erbij onder ${dollar(b.onder)}, hoogstens ${dollar(b.maand)} per maand`, `on: ${dollar(b.bedrag)} added below ${dollar(b.onder)}, at most ${dollar(b.maand)} a month`)
       : `${t('uit', 'off')}${b.fout ? `: ${b.fout}` : ''}`
 /** The line hooks/tegoed.mjs prints for a good code (check, or activeer with its proof); null for anything else. */
 export const leesCodeUit = (stdout: string): Code | null => {
