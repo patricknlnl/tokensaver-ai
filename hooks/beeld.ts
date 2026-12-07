@@ -51,7 +51,7 @@ export const MIN_TEKENS = 1500
 export const KOP_TOKENS = 150
 export const DWING_SOORT = /\.(?:tsx?|jsx?|mjs|cjs|py|md|txt|json|s?css|html?|java|kt|go|rs|c|h|cpp|hpp|cs|php|rb|sh|ps1|ya?ml|toml|sql|xml|log|csv|vue|svelte|swift)$/i
 export const DWING_NIET = /(?:^|[\\/])(?:claude(?:\.local)?|agents|memory|skill|gemini)\.md$|[\\/]\.claude[\\/]|[\\/]memory[\\/]|[\\/]LeanMap[\\/]/i
-// The memory of the chat before a compaction (geheugen.mjs) is made to be read as images.
+// The memory of the chat before a compaction (geheugen.mjs) and a long pasted message (plak.ts) are made to be read as images.
 // Beta (0.40.0): from this many characters the memory index goes to a file that Read gives back as images.
 export const INDEX_VANAF = 4000
 export const indexRegel = (pad: string, regels: number) =>
@@ -69,7 +69,7 @@ export const indexUit = (tekst: string, files: readonly { kind: string; content:
   }
   return { tekst: uit, schrijf }
 }
-export const GEHEUGEN = /[\/]LeanMap[\/]geheugen[\/][\w-]+\.txt$/i
+export const GEHEUGEN = /[\/]LeanMap[\/](?:geheugen|plak)[\/][\w-]+\.txt$/i
 /** LeanMap/beeld: '1' reads as images on Fable only, '2' on Fable and Opus; anything else is off. A subagent counts by its own model. */
 export const beeldKeuze = (inhoud: string): '' | '1' | '2' => {
   const t = inhoud.trim()
@@ -101,7 +101,7 @@ export const magUitvoerBeeld = (model: string, isHulp: boolean, tekens: number, 
 
 /** beeld.py's exit code when too much of the text has no glyph in its font (Chinese, emoji): it draws nothing and the text goes as text. */
 export const GEEN_GLYPHS = 3
-export type BeeldUit = { paginas: string[]; regels: number; tekens: number; tokens: number; kolommen: number; volgende: number; bereik?: [number, number][][]; vervangen?: number }
+export type BeeldUit = { paginas: string[]; regels: number; tekens: number; tokens: number; kolommen: number; volgende: number; bereik?: [number, number][][]; vervangen?: number; nummers?: number }
 /** Per image, per column: the file's first and last line on it. Anything else is dropped (an older beeld.py gives none). */
 const goedBereik = (x: unknown): [number, number][][] | undefined =>
   Array.isArray(x) &&
@@ -117,7 +117,7 @@ export const leesBeeldUit = (stdout: string): BeeldUit | null => {
     if (!Array.isArray(j.paginas) || !j.paginas.length || !j.paginas.every(p => typeof p === 'string')) return null
     const g = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0)
 
-    return { paginas: j.paginas, regels: g(j.regels), tekens: g(j.tekens), tokens: g(j.tokens), kolommen: g(j.kolommen) || 1, volgende: g(j.volgende), bereik: goedBereik(j.bereik), vervangen: g(j.vervangen) }
+    return { paginas: j.paginas, regels: g(j.regels), tekens: g(j.tekens), tokens: g(j.tokens), kolommen: g(j.kolommen) || 1, volgende: g(j.volgende), bereik: goedBereik(j.bereik), vervangen: g(j.vervangen), nummers: g(j.nummers) }
   } catch {
     return null
   }
@@ -128,6 +128,8 @@ export const beeldKop = (pad: string, eerste: number, u: BeeldUit) =>
   (u.kolommen > 1 ? `, each ${u.kolommen} columns: read a column top to bottom, then the next one to its right` : '') +
   `. ${u.volgende ? `More: offset ${u.volgende}.` : 'That is the end of the file.'}` +
   bereikTekst(u.bereik) +
+  // beeld.py writes the line number at the end of about every fifth line
+  (u.nummers ? ' A blue number at the right end of a row is the number of that line in the file, not part of its text.' : '') +
   // beeld.py draws a character its font has no glyph for as its escape: said here, or the model takes the escape for the file's text
   (u.vervangen ? ` Characters the font cannot draw (${u.vervangen}) are written as escapes such as \\u2192; the file has the characters themselves.` : '') +
   ' A character may be misread: anything you will copy exactly, read with Read (offset and limit on its line).'

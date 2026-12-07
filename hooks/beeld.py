@@ -17,6 +17,10 @@ BREED, HOOG, MAX, KOLOMMEN, GOOT = 1008, 1280, 15, 5, 9
 # 8 facts and 1 off by one; with only the line range per column, 0 of 8 (off by 3 to 250 lines). Costs about 9% more. Not measured
 # with Claude, so off for the hook. 5 December 2026.
 NUMMERS = os.environ.get("BEELD_NUMMERS") == "1"
+# About every OM-th line carries its line number (blue, at the right end of its row, in room the column leaves empty: a margin
+# on the left cost 13% more tokens, measured), so a model can Read exactly the lines it must check. 0 turns it off.
+OM = int(os.environ["BEELD_OM"]) if os.environ.get("BEELD_OM", "").lstrip("-").isdigit() else 5
+BLAUW = (0, 90, 200)
 # letter types, size, and what is taken off the row height. Verdana 8 has rows of 11 pixels; at 10 Fable read as well
 # (279 of 280 fields both, 4 December 2026), at 9 worse (270), and narrower letters (Tahoma 8) worse still (260 to 263).
 # Languages in which indentation is syntax: there 3 and 4 spaces must look different, so it is drawn at full width.
@@ -152,14 +156,17 @@ def breek(regel, font, ruim):
 
 def opmaak(delen, k, per, breedte_van, eerste=1):
     """The pages for k columns: per page (width, rows to a column, [(x, [rows])], [(first line, last line)] per column).
-    At most `per` rows to a column. The line numbers are the file's, so a model can Read exactly the lines it must check."""
-    rijen, nrs, gedaan = [], [], 0
+    At most `per` rows to a column. The line numbers are the file's, so a model can Read exactly the lines it must check.
+    A column is (x, [rows], width, {row: line number to draw at its right end})."""
+    rijen, nrs, kop, gedaan = [], [], [], 0
     for nieuw in delen:
         if len(rijen) + len(nieuw) > per * k * MAX:
             break
         rijen += nieuw
         nrs += [eerste + gedaan] * len(nieuw)
+        kop += [True] + [False] * (len(nieuw) - 1) if nieuw else []
         gedaan += 1
+    volgend = -(-eerste // OM) * OM if OM > 0 and not NUMMERS else 0
     paginas = []
     for p in range(0, max(1, len(rijen)), per * k):
         blok = rijen[p:p + per * k]
@@ -167,11 +174,18 @@ def opmaak(delen, k, per, breedte_van, eerste=1):
         x, kolommen, bereik = 3, [], []
         for c in range(0, max(1, len(blok)), n_rij):
             kolom = blok[c:c + n_rij]
-            kolommen.append((x, kolom))
             n = nrs[p + c:p + c + len(kolom)]
             if n:
                 bereik.append((n[0], n[-1]))
-            x += max([breedte_van(t) for t in kolom] or [0]) + GOOT
+            w = max([breedte_van(t) for t in kolom] or [0])
+            merk = {}
+            for i, t in enumerate(kolom):
+                # the first row of the first line at or past the next multiple that leaves room for its number
+                if volgend and kop[p + c + i] and n[i] >= volgend and breedte_van(t) + breedte_van(f"  {n[i]}") <= w:
+                    merk[i] = n[i]
+                    volgend = (n[i] // OM + 1) * OM
+            kolommen.append((x, kolom, w, merk))
+            x += w + GOOT
         paginas.append((min(BREED, max(40, int(x - GOOT + 4))), n_rij, kolommen, bereik))
     return paginas, gedaan
 
@@ -254,17 +268,19 @@ def main():
         h = n_rij * stap + 4
         im = Image.new("RGB", (b, h), (255, 255, 255))
         d = ImageDraw.Draw(im)
-        for x, kolom in kolommen:
+        for x, kolom, w, merk in kolommen:
             if x > 3:
                 d.line([x - GOOT // 2 - 1, 0, x - GOOT // 2 - 1, h], fill=(170, 170, 170))
             for rij, t in enumerate(kolom):
                 teken_regel(d, x, 2 + rij * stap, t, font, stand == "dicht")
+                if rij in merk:
+                    d.text((x + w - font.getlength(str(merk[rij])), 2 + rij * stap), str(merk[rij]), fill=BLAUW, font=font)
         doel = os.path.join(uit, f"{naam}-{len(paginas) + 1}.png")
         im.save(doel, optimize=True)
         paginas.append(doel.replace("\\", "/"))
         tokens += round(b * h / 750)
     volgende = eerste + gedaan if eerste - 1 + gedaan < len(regels) else 0
-    print(json.dumps({"paginas": paginas, "regels": gedaan, "tekens": sum(len(x) for x in stuk[:gedaan]), "tokens": tokens, "kolommen": k, "volgende": volgende, "bereik": bereiken, "vervangen": sum(vervangen[:gedaan])}))
+    print(json.dumps({"paginas": paginas, "regels": gedaan, "tekens": sum(len(x) for x in stuk[:gedaan]), "tokens": tokens, "kolommen": k, "volgende": volgende, "bereik": bereiken, "nummers": sum(len(m) for _, _, kol, _ in opgemaakt for _, _, _, m in kol), "vervangen": sum(vervangen[:gedaan])}))
 
 
 if __name__ == "__main__":

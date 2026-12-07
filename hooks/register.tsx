@@ -40,6 +40,7 @@ import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
 import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 import { isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
+import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst } from './plak'
 import type { Zin } from './toernooi'
 
 // One switch for all chats: LeanMap/off holds "1" when the saver is off. The kaart hook reads the same file.
@@ -1509,6 +1510,25 @@ const bewaarLog = ($: EngineInterface) => {
 
   return logRij
 }
+/** Who sends a message of the person: typed here, through Remote Control or by the program that runs the session. */
+const PLAK_VAN = new Set(['composer', 'bridge', 'sdk'])
+/**
+ * A long message of the person while reading as images is on: the whole message goes to a file (the exact text, to read again), the
+ * model gets its start and end with a note to Read the file, which the Read hook gives as images. Hooks/plak.ts says when.
+ */
+const plak = async <T extends { text: string; command?: unknown; isMeta?: unknown; origin?: { kind: string } }>($: EngineInterface, e: T): Promise<T> => {
+  if (!beeldAanNu || vanzelf.uit.beeld || !beeldVoorModel(beeldKeuzeNu, hoofdModelNu, false) || e.command || e.isMeta || (e.origin && !PLAK_VAN.has(e.origin.kind))) return e
+  const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
+  const nu = Math.floor(await $.clock.now())
+  const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-${nu}.txt`
+  const tekst = plakTekst(e.text, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT)
+  if (tekst === null) return e
+  await $.fs.write(pad, e.text)
+  beeldLog($, { k: 'plak', ...padMerk(pad), tekens: e.text.length, over: tekst.length })
+  for (const x of await $.fs.list(m).catch(() => [])) if (x.kind === 'file' && isOudePlak(x.name, nu)) await $.fs.remove(`${m}/${x.name}`).catch(() => undefined)
+
+  return { ...e, text: tekst }
+}
 const ruimLog = async ($: EngineInterface) => {
   const m = await logMap($)
   const dag = await vandaag($)
@@ -2607,11 +2627,12 @@ export const register: Register = on => {
   })
 
   // After a switch the model hears it once, with the next message.
-  on('prompt.submit', async ($, e, next) => {
+  on('prompt.submit', async ($, e0, next) => {
     await leesTaal($).catch(() => undefined)
     const nu = await leesVers($)
 
     beeldAanNu = await leesBeeld($)
+    const e = nu ? e0 : await plak($, e0).catch(() => e0)
     if (nu === (await read($, gezegd)) || e.command) return next(e)
     await update($, gezegd, () => nu)
     const regel = nu
