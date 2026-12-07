@@ -453,7 +453,7 @@ const zieDenk = ($: EngineInterface, effort: unknown) => {
   if (d) void map($).then(m => $.fs.write(`${m}/LeanMap/laatstedenk`, d)).catch(() => undefined)
 }
 const zinNu = async ($: EngineInterface): Promise<Zin> => {
-  if ((await lees($)) || !(await leesToernooi($))) return { aan: false, denk: '', bron: 'uit' }
+  if ((await lees($)) || !(await leesToernooi($)) || !(await magHier($, 'toernooi'))) return { aan: false, denk: '', bron: 'uit' }
   const m = await map($)
   const n =
     hoofdDenk !== null
@@ -2374,7 +2374,7 @@ export const register: Register = on => {
     const isBesteedUit = await leesBesteedUit($)
     const warmMax = await leesWarm($)
     const isEenControle = await leesEenControle($)
-    const isToernooi = await leesToernooi($)
+    const isToernooi = (await leesToernooi($)) && (await magHier($, 'toernooi'))
     const beeldNu = await leesBeeldKeuze($)
     const magBeeld = await magHier($, 'beeld')
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
@@ -2542,7 +2542,7 @@ export const register: Register = on => {
     }
     // a card: title, the figures, and its explanation folded away behind one button
     // free or with credit, straight from the licence rules (FUNCTIES and the licence that applies): no second list here
-    const SLEUTEL_FUNCTIE: Record<string, string> = { kaart: 'kaart', warm: 'warmhouden', controle: 'eencontrole', denk: 'hulpdenken', uitbesteden: 'uitbesteden', hulpmodel: 'hulpmodel', beeld: 'beeld' }
+    const SLEUTEL_FUNCTIE: Record<string, string> = { kaart: 'kaart', warm: 'warmhouden', controle: 'eencontrole', denk: 'hulpdenken', uitbesteden: 'uitbesteden', hulpmodel: 'hulpmodel', beeld: 'beeld', toernooi: 'toernooi' }
     const etiket = (sleutel: string): string | null => {
       const f = SLEUTEL_FUNCTIE[sleutel]
       if (!f || !FUNCTIES.some(([n]) => n === f)) return null

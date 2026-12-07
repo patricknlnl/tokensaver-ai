@@ -8,7 +8,7 @@ import { dollar } from './geld'
 import { t } from './taal'
 
 /**
- * The features a licence can switch. The first eight are tokensaver's own technique; the last two are settings anyone could make
+ * The features a licence can switch. The first nine are tokensaver's own technique; the last two are settings anyone could make
  * themselves (which model and how much thinking a subagent gets). The panel and the counters are no feature: always there.
  */
 export const FUNCTIES = [
@@ -20,6 +20,7 @@ export const FUNCTIES = [
   ['warmhouden', 'Cache warmhouden'],
   ['uitbesteden', 'Uit handen geven'],
   ['eencontrole', 'Een controle per bouw'],
+  ['toernooi', 'Zuinige instructie op max'],
   ['hulpmodel', 'Model hulpagents'],
   ['hulpdenken', 'Denkniveau hulpagents'],
 ] as const

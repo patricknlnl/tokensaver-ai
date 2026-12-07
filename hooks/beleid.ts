@@ -11,4 +11,4 @@ export type Licentie = { v: 1; betaald: string[]; plannen: string[]; open: strin
  * stay free. Every new computer gets a welcome credit once (verkoop/server, /welkom), so the technique can be tried first.
  * What is taken off the credit is in tegoed.ts (afschrijving): 5% of what the technique provably saved, never of the settings.
  */
-export const BELEID: Licentie = { v: 1, betaald: ['kaart', 'kort', 'begin', 'browser', 'beeld', 'warmhouden', 'uitbesteden', 'eencontrole'], plannen: [], open: [], tot: '' }
+export const BELEID: Licentie = { v: 1, betaald: ['kaart', 'kort', 'begin', 'browser', 'beeld', 'warmhouden', 'uitbesteden', 'eencontrole', 'toernooi'], plannen: [], open: [], tot: '' }
