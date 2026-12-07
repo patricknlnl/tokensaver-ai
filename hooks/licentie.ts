@@ -4,6 +4,7 @@
 
 import { BELEID } from './beleid'
 import type { Licentie } from './beleid'
+import { dollar } from './geld'
 import { t } from './taal'
 
 /**
@@ -54,7 +55,7 @@ export const terugval = () => t('tegoed op: de tokensaver-techniek staat uit, de
 export const licentieTekst = (l: Licentie, plan: string, vandaag: string, tegoed = 0) => {
   if (l.betaald.length === 0) return t('alles gratis', 'all free')
   if (!moetBetalen(l, plan)) return t(`gratis op jouw abonnement${plan ? ` (${plan})` : ''}`, `free on your plan${plan ? ` (${plan})` : ''}`)
-  if (tegoed > 0) return t(`tegoed $${tegoed.toFixed(2)}: alles open`, `credit $${tegoed.toFixed(2)}: everything open`)
+  if (tegoed > 0) return t(`tegoed ${dollar(tegoed)}: alles open`, `credit ${dollar(tegoed)}: everything open`)
   const dicht = FUNCTIES.filter(([f]) => !mag(l, f, plan, vandaag, tegoed)).map(([, naam]) => naam)
 
   return dicht.length === 0 ? t(`betaald${l.tot ? `, geldig tot en met ${l.tot}` : ''}`, `paid${l.tot ? `, valid through ${l.tot}` : ''}`) : terugval()
