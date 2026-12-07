@@ -6,11 +6,11 @@ import { DUW, DUW_EN, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwer
 import { codeVan, vensterVan, wensVan } from './opdracht'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
 import { alleenHoofd, DENK_MIN, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
-import { PRIJSDATUM, dollar, erbij, isGeld, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
+import { PRIJSDATUM, dollar, erbij, isGeld, kostErbij, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
 import type { Geld, Verbruik } from './geld'
 import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
 import type { Boek, Bron } from './instel'
-import { GESCHAT, GESCHAT_FABLE, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, isAbo, isDeel, isSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
+import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
 import { afschrijving, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
@@ -38,7 +38,7 @@ import type { Merk } from './venster'
 import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaat, isOud, laatsteDeel, LOG_DEEL, LOG_MAX_REGELS, logNaam, promptRegel, r6, schoon, soort as logSoort, tokensVan, toolRegel, verzoekRegel, woord } from './logboek'
 import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
-import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
+import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, KOP_TOKENS, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 import { isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
 import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst } from './plak'
 import type { Zin } from './toernooi'
@@ -196,12 +196,18 @@ const meetTotaal = async ($: EngineInterface) => {
   const [tot, t, perAccount] = await Promise.all([van($, ''), leesTotaal($), isMeerAccounts($)])
   const g = await laadKas($)
 
-  return { totIn: tot.in, totUit: tot.uit, totBeeld: tot.beeld, totUsd: (t?.usd ?? 0) + g.usd - inTotaal, sinds: t?.sinds ?? g.sinds, ...(perAccount ? { perAccount } : {}) }
+  // the dollars from the day book, as the panel shows them: one source, so both give the same amount; the cash files (t) keep the
+  // per-chat rows, and are the fallback before the day book has a day
+  const sb = spaarBeeld(voegSpaar(await toonSpaar($), spaar), await vandaag($))
+  const boekUsd = sb.totaal.api + sb.totaal.abo + sb.totaal.onbekend
+  const heeftBoek = sb.sinds !== ''
+
+  return { totIn: tot.in, totUit: tot.uit, totBeeld: tot.beeld, totUsd: heeftBoek ? boekUsd : (t?.usd ?? 0) + g.usd - inTotaal - (g.modelUsd ?? 0), sinds: heeftBoek ? sb.sinds : (t?.sinds ?? g.sinds), ...(perAccount ? { perAccount } : {}) }
 }
 const meet = async ($: EngineInterface): Promise<Stand> => {
   const [chat, tot] = await Promise.all([van($, `-${await chatId($)}`), meetTotaal($)])
 
-  return { chatIn: chat.in, chatUit: chat.uit, chatBeeld: chat.beeld, chatUsd: (await laadKas($)).usd, ...tot }
+  return { chatIn: chat.in, chatUit: chat.uit, chatBeeld: chat.beeld, chatUsd: (await laadKas($)).usd - ((await laadKas($)).modelUsd ?? 0), ...tot }
 }
 const getal = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, taal() === 'en' ? ',' : '.')
 const bedrag = (usd: number) => (usd < -0.004 ? tr(`${dollar(-usd)} extra kosten`, `${dollar(-usd)} extra cost`) : tr(`${dollar(Math.max(usd, 0))} bespaard`, `${dollar(Math.max(usd, 0))} saved`))
@@ -928,10 +934,11 @@ const leesSpaar = async ($: EngineInterface): Promise<SpaarBoek | null> => {
   try {
     const j: unknown = JSON.parse(t)
 
-    if (!isSpaar(j)) return null
-    spaarLaatst = j
+    const b = schoonSpaar(j)
+    if (!b) return null
+    spaarLaatst = b
 
-    return j
+    return b
   } catch {
     return null
   }
@@ -959,7 +966,8 @@ const leesAbo = async ($: EngineInterface): Promise<Abo> => {
   let a = leegAbo()
   try {
     const j: unknown = JSON.parse(await $.fs.read(await aboPad($)))
-    if (isAbo(j)) a = j
+    const h = herstelAbo(j)
+    if (isAbo(h)) a = h
   } catch {
     // first time
   }
@@ -1180,6 +1188,11 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik, log?: { deel: Log
         void logRegel($, { k: 'lijst', d: draadNaam(draad), tokens, nu: isLijstNu ? 1 : 0, lui: onsLui.size, geladen: l.geladen.size, weg: l.weg.size, korter: [...korter.values()].reduce((a, b) => a + b, 0) })
       }
     }
+    // the Read of a pasted message or of the memory file was an extra request: what reading the chat once more cost, off the images' saving
+    const rondes = extraRonde.get(draad) ?? 0
+    extraRonde.delete(draad)
+    const rondeUsd = -rondes * rondeKost(u)
+    kas = kostErbij(kas, rondeUsd)
     // compacting earlier: the context the loop would have had without the plugin's window goes along with it (calculated)
     ctxNu.set(draad, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
     const sch = schaduwVan(kas, draad)
@@ -1209,6 +1222,7 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik, log?: { deel: Log
       // a subagent off Fable while the main chat runs on Fable: what its tokens had cost on Fable left the Fable budget (calculated)
       if (draad !== '' && /fable/.test(hoofdModelNu) && !/fable/.test(u.model)) boek(GESCHAT_FABLE, kosten('claude-fable-5-2', u) ?? 0, 0)
       if (lijst) boek('start', lijst.usd, lijst.tokens)
+      if (rondeUsd !== 0) boek('beeld', rondeUsd, 0)
       if (vroeg) boek('venster', vroeg.usd, 0)
       spaarVuil = true
     } catch {
@@ -1253,6 +1267,8 @@ const motorLui = new Set<string>()
 const onsLui = new Set<string>()
 const korter = new Map<string, number>()
 const lijsten = new Map<string, Lijst>() // loop ('' the main chat) -> its list
+// loop -> Reads of a pasted message or of the memory file not charged yet: each is a request that would not have been made without the saver
+const extraRonde = new Map<string, number>()
 const lijstGelogd = new Map<string, number>() // loop -> the tokens its shorter list saves, as last written in the log book
 const lijstVan = (draad: string, isVork: boolean) => {
   let l = lijsten.get(draad)
@@ -1571,6 +1587,19 @@ const stappen = new Map<string, number>() // chat or subagent -> its number of r
 const beurtBegin = new Map<string, number>() // chat or subagent -> its number of requests when its turn began
 const sporen = new Map<string, Spoor>() // chat or subagent -> its last request with a shell command (samen.ts)
 const alleenBeeld = new Set<string>() // files this chat read as images only: a change waits for a Read of the lines
+// What each file read as images added to the image counter (characters as text, as images): a Read of it as text afterwards takes
+// that back, so an image the AI did not make do with is not counted as saved. Only what was added, so the part never goes below nought.
+const beeldGeteld = new Map<string, { voor: number; na: number }>()
+const telBeeld = async ($: EngineInterface, k: string, voor: number, na: number, actie: string) => {
+  const was = beeldGeteld.get(k) ?? { voor: 0, na: 0 }
+  beeldGeteld.set(k, { voor: was.voor + voor, na: was.na + na })
+  await tel($, voor, na, 'beeld-tel', actie)
+}
+const beeldTerug = async ($: EngineInterface, k: string) => {
+  const g = beeldGeteld.get(k)
+  beeldGeteld.delete(k)
+  if (g && g.voor > g.na) await tel($, g.na, g.voor, 'beeld-tel', 'beeld-terug')
+}
 const BEWAARD = /LeanMap[\\/]+uit[\\/]+([\w-]{1,40})\.txt/g
 const keekTerug = async ($: EngineInterface, naam: string) => {
   if (bewaard.get(naam) !== false) return
@@ -1607,7 +1636,7 @@ const keekTerug = async ($: EngineInterface, naam: string) => {
     if (!loontBeeld({ tekens: s.length, tokens: u.tokens })) return door('geen-winst', { tekens: s.length, tokens: u.tokens })
     const b = (await $.fs.read(u.paginas[0] as string, { as: 'bytes' })) as { base64: string }
     reden('beeld', s.length)
-    await tel($, (s.length / TEKENS_PER_TOKEN) * 2.05, u.tokens * 2.05, 'beeld-tel', 'beeld-uitvoer')
+    await tel($, (s.length / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS) * 2.05, 'beeld-tel', 'beeld-uitvoer')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(padSleutel(pad))
     await beeldLog($, {
@@ -1805,6 +1834,7 @@ export const register: Register = on => {
       return r
     }
     uitGezien.delete(draad) // after compacting the earlier outputs are gone from the chat
+    beeldGeteld.clear() // and the images: a Read as text after it is no second read of the same
     // so are the tools a ToolSearch loaded; the engine's notes come again, shortened again, and count again
     lijsten.get(draad)?.geladen.clear()
     for (const k of gemeten) if (k.split('|')[1] === draad) gemeten.delete(k)
@@ -2034,11 +2064,17 @@ export const register: Register = on => {
         const k = padSleutel(doel)
         const isWijziging = e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit'
         if (isWijziging && !alleenBeeld.has(k)) tekstGelezen.add(k)
-        if (alleenBeeld.has(k) && e.tool === 'Read') {
-          alleenBeeld.delete(k) // read as text after all: that image saved less or nothing
+        const deel = e as unknown as { offset?: unknown; limit?: unknown }
+        if (alleenBeeld.has(k) && e.tool === 'Read' && deel.offset === undefined && deel.limit === undefined) {
+          alleenBeeld.delete(k) // read whole as text after all: that image saved less or nothing
+          await beeldTerug($, k)
           tekstGelezen.add(k)
           void beeldLog($, { k: 'terug', ...padMerk(doel), hulp: e.agentId !== undefined })
           await telSchade($, 'beeld', 0, 1).catch(() => undefined)
+        } else if (alleenBeeld.has(k) && e.tool === 'Read') {
+          // exact lines read after an image (offset or limit) are how the image is meant to be used: the saving stands
+          alleenBeeld.delete(k)
+          tekstGelezen.add(k)
         } else if (alleenBeeld.has(k) && isWijziging) {
           void beeldLog($, { k: 'rem', ...padMerk(doel), tool: e.tool, hulp: e.agentId !== undefined })
           void logRegel($, promptRegel(e.agentId, 'eerst-lezen', EERST_LEZEN(doel).length))
@@ -2270,6 +2306,7 @@ export const register: Register = on => {
     const i = e as unknown as { file_path?: unknown; offset?: unknown; limit?: unknown; pages?: unknown; agentId?: string; tool_use_id: string }
     const pad = typeof i.file_path === 'string' ? i.file_path : ''
     const k = padSleutel(pad)
+    if (GEHEUGEN.test(pad)) extraRonde.set(i.agentId ?? '', (extraRonde.get(i.agentId ?? '') ?? 0) + 1)
     const door = async (waarom?: string, meer: Record<string, unknown> = {}) => {
       if (pad) tekstGelezen.add(k)
       if (waarom) await beeldLog($, { k: 'door', ...padMerk(pad), waarom, ...meer })
@@ -2306,7 +2343,7 @@ export const register: Register = on => {
       beelden.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.base64 } })
     }
     reden('beeld', u.tekens)
-    await tel($, (u.tekens / TEKENS_PER_TOKEN) * 2.05, u.tokens * 2.05, 'beeld-tel', 'beeld-lees')
+    await telBeeld($, k, (u.tekens / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS) * 2.05, 'beeld-lees')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(k)
     await beeldLog($, {
@@ -2362,7 +2399,7 @@ export const register: Register = on => {
     }
     reden('beeld', u.tekens)
     // counted: what the text had cost (at the measured 2.05 characters a token) against the image's price; and the file waits for a Read before a change
-    await tel($, (u.tekens / TEKENS_PER_TOKEN) * 2.05, u.tokens * 2.05, 'beeld-tel', 'beeld-tool')
+    await telBeeld($, padSleutel(i.path), (u.tekens / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS) * 2.05, 'beeld-tool')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(padSleutel(i.path))
     await beeldLog($, {
@@ -2743,7 +2780,7 @@ export const register: Register = on => {
     const postenVan = (isDag: (d: string) => boolean): DagPost[] =>
       Object.entries(boekNu.dag)
         .filter(([d]) => isDag(d))
-        .flatMap(([, k]) => Object.entries(k).map(([sleutel, q]) => ({ model: sleutel.split('|')[1] ?? '', n: q.n, usd: q.usd, s1: q.s1 })))
+        .flatMap(([, k]) => Object.entries(k).map(([sleutel, q]) => ({ model: sleutel.split('|')[1] ?? '', n: q.n, usd: q.usd, s1: q.s1, t1: q.t1 })))
     const pvVandaag = verschilVan(pvRuw, postenVan(d => d === dagNu))
     const pvWeek = verschilVan(pvRuw, postenVan(d => d <= dagNu && (Date.parse(dagNu) - Date.parse(d)) / 864e5 < 7))
     const beeldTel = await leesBeeldTel($)
@@ -2849,7 +2886,6 @@ export const register: Register = on => {
     const rest = pv ? pvVerschil - aantoonbaar : 0
     const spaarRijen: [string, string, number, string][] = [
       ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(sb.totaal.eigen), tr('live geteld', 'counted live')],
-      ['b-instelling', tr('Door je instellingen', 'By your settings'), som(sb.totaal.instelling), tr('live geteld', 'counted live')],
       ...(vensterExtra >= 0.005 ? [['b-venster', tr('Door eerder samenvatten', 'By compacting earlier'), vensterExtra, tr('achteraf berekend', 'calculated afterwards')] as [string, string, number, string]] : []),
       ...(rest >= 0.005 ? [['b-rest', tr('Rest van het verschil', 'Rest of the difference'), rest, tr('niet geteld', 'not counted')] as [string, string, number, string]] : []),
     ]
@@ -3397,6 +3433,8 @@ export const register: Register = on => {
             <Box flexDirection="column">
               {ONDERDELEN.map(([k, naam]) => rij(`deel-${k}`, tr(naam, ONDERDEEL_EN[k] ?? naam), [usd(sb.totaal.onderdeel[k] ?? 0), deelErbij(k)].filter(Boolean).join(' · ')))}
               {(sb.totaal.schatting[GESCHAT] ?? 0) > 0 && rij('deel-geschat', tr('Lager denkniveau', 'Lower thinking level'), tr(`${usd(sb.totaal.schatting[GESCHAT] ?? 0)} (geschat, nergens meegeteld)`, `${usd(sb.totaal.schatting[GESCHAT] ?? 0)} (estimated, not counted anywhere)`))}
+              {(sb.totaal.schatting[GESCHAT_MODEL] ?? 0) > 0 &&
+                rij('deel-model', tr('Goedkoper model voor hulpagents (jouw instelling)', 'Cheaper model for subagents (your setting)'), tr(`${usd(sb.totaal.schatting[GESCHAT_MODEL] ?? 0)} (berekend, nergens meegeteld)`, `${usd(sb.totaal.schatting[GESCHAT_MODEL] ?? 0)} (calculated, not counted anywhere)`))}
               {(sb.totaal.schatting[GESCHAT_ZELF] ?? 0) > 0 &&
                 rij('deel-zelf', tr('Hulpagent door de AI zelf op goedkoper model', 'Subagent put on a cheaper model by the AI itself'), tr(`${usd(sb.totaal.schatting[GESCHAT_ZELF] ?? 0)} (geschat, nergens meegeteld)`, `${usd(sb.totaal.schatting[GESCHAT_ZELF] ?? 0)} (estimated, not counted anywhere)`))}
               {(sb.totaal.schatting[GESCHAT_FABLE] ?? 0) > 0 &&
@@ -3457,7 +3495,7 @@ export const register: Register = on => {
                 <Text size="title" weight="bold" bold color="success">
                   {delen(plus(sb.totaal.eigen, sb.totaal.instelling))[0]}
                 </Text>
-                <Text dimColor>{[tr('aantoonbaar door tokensaver en je instellingen', 'demonstrably by tokensaver and your settings'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
+                <Text dimColor>{[tr('aantoonbaar door tokensaver', 'demonstrably by tokensaver'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
               </Box>
             )}
             <Box marginTop={1} flexDirection="column">

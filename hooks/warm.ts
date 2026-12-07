@@ -47,12 +47,15 @@ export const magWarm = (l: Laatste | null, nu: number, gedaan: number, max: numb
 export const leesKost = (l: Laatste) => ((prijs(l.model, l.ctx)?.[1] ?? 0) * l.ctx) / 1e6
 export const schrijfKost = (l: Laatste) => ((prijs(l.model, l.ctx)?.[0] ?? 0) * 2 * l.ctx) / 1e6
 /** Dollars a request cost that the API answered, at list price: cache written for one hour. */
-export const forkKost = (model: string, u: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number }) => {
+export const forkKost = (model: string, u: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number; ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number }) => {
   const lees = u.cache_read_input_tokens ?? 0
-  const schrijf = (u.cache_creation_input_tokens ?? 0) + (u.input_tokens ?? 0)
-  const p = prijs(model, lees + schrijf)
+  const schrijf = u.cache_creation_input_tokens ?? 0
+  const inn = u.input_tokens ?? 0
+  const p = prijs(model, lees + schrijf + inn)
+  // without a split the write is the 1-hour kind (the main chat's cache)
+  const vijf = u.ephemeral_5m_input_tokens || u.ephemeral_1h_input_tokens ? Math.min(schrijf, u.ephemeral_5m_input_tokens ?? 0) : 0
 
-  return p ? (lees * p[1] + schrijf * p[0] * 2 + (u.output_tokens ?? 0) * p[2]) / 1e6 : 0
+  return p ? (lees * p[1] + inn * p[0] + vijf * p[0] * 1.25 + (schrijf - vijf) * p[0] * 2 + (u.output_tokens ?? 0) * p[2]) / 1e6 : 0
 }
 // What keeping warm saved, measured at the first request after the pause: it came more than an hour after the last real request
 // (`sinds`), so without the reads the cache had lapsed, and it read the chat instead of writing it. Then what was read is

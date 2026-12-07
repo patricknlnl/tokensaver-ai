@@ -75,7 +75,7 @@ export const perVerzoekDelen = (p: PerVerzoek | null): { kop: string; van: strin
 export const perVerzoekVerschil = (p: PerVerzoek | null) =>
   !perVerzoekDelen(p) || !p ? 0 : Math.max(0, p.na.verzoeken * (p.voor.usd / p.voor.verzoeken - p.na.usd / p.na.verzoeken))
 /** One entry of the day book (instel.ts Post) with its model: the requests, their API value, the tokens written for one hour. */
-export type DagPost = { model: string; n: number; usd: number; s1?: number }
+export type DagPost = { model: string; n: number; usd: number; s1?: number; t1?: number }
 /**
  * What some requests from the day book (today, the last 7 days) would have cost more at the price per request before the plugin: the
  * same measure as the big amount, API value, measured. The look-back prices every cache write at 1.25 times, so the live count's
@@ -89,7 +89,8 @@ export const verschilVan = (p: PerVerzoek | null, posten: readonly DagPost[]): n
   for (const x of posten) {
     const pr = prijs(x.model, 0)
     if (!pr || !(x.usd > 0) || !(x.n > 0)) continue
-    som += x.n * oud - (x.usd - ((x.s1 ?? 0) * pr[0] * 0.75) / 1e6)
+    // t1: the surcharge in dollars at each request's own price (Haiku 5.5 is dearer above 100,000 tokens); older posts have only s1
+    som += x.n * oud - (x.usd - (x.t1 ?? ((x.s1 ?? 0) * pr[0] * 0.75) / 1e6))
   }
 
   return som

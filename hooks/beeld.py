@@ -64,8 +64,11 @@ def glyph_toets(font):
     leeg, cache = beeld_van("\U0010ffff"), {}
 
     def mist(c):
+        # also a glyph without one pixel of ink that is not a space (U+0000, U+200B, U+FEFF, U+2060 in Consolas): it would
+        # vanish unseen, so it is written as its escape too
         if c not in cache:
-            cache[c] = beeld_van(c) == leeg
+            b = beeld_van(c)
+            cache[c] = b == leeg or (not c.isspace() and not any(b[1])) or c in "\r\x0b\x0c\x1c\x1d\x1e\x85  "
         return cache[c]
     return mist
 
@@ -116,7 +119,22 @@ def breedte_model(font):
                     return i
                 vorig = c
             return None
+        def posities(regel):
+            """-> (x of each character, width of the whole): the same as getlength, without its cost."""
+            xs, x, vorig = [], 0.0, ""
+            for c in regel:
+                if c not in w:
+                    w[c] = font.getlength(c)
+                if vorig:
+                    if vorig + c not in paar:
+                        paar[vorig + c] = font.getlength(vorig + c) - w[vorig] - w[c]
+                    x += paar[vorig + c]
+                xs.append(x)
+                x += w[c]
+                vorig = c
+            return xs, x
         font.beeld_maat = maat
+        font.beeld_posities = posities
     return font.beeld_maat
 
 
@@ -193,11 +211,37 @@ def opmaak(delen, k, per, breedte_van, eerste=1):
 ROOD = (205, 0, 0)
 
 
+def plak_regel(d, x, y, t, font):
+    """d.text in black, pixel for pixel (test_beeld.py checks it), but from glyphs rendered once per character and offset
+    within a pixel: from 9 pixels up Verdana is hinted, and Pillow then costs about 75 us a character a row (a 100,000
+    character line took 11 s in 'midden', against 1.6 s in 'dicht'). Basic layout only (breedte_model)."""
+    import math
+    from PIL import Image
+    if not hasattr(font, "beeld_glyphs"):
+        font.beeld_glyphs = {}
+    cache, im = font.beeld_glyphs, d._image
+    xs, _ = font.beeld_posities(t)
+    for c, cx in zip(t, xs):
+        if c == " ":
+            continue
+        heel = math.floor(x + cx)
+        sleutel = (c, x + cx - heel)
+        if sleutel not in cache:
+            m, o = font.getmask2(c, mode="L", start=(x + cx - heel, 0))
+            cache[sleutel] = (Image.frombytes("L", m.size, bytes(m)) if m.size[0] and m.size[1] else None, o)
+        g, o = cache[sleutel]
+        if g is not None:
+            im.paste((0, 0, 0), (heel + o[0], int(y) + o[1]), g)
+
+
 def teken_regel(d, x, y, t, font, kleur):
     """One row of text. In the dense setting digits are drawn red: a digit was then taken for a letter (8 for B, 5 for S)
     far less often (measured, toernooi/vloei). The colour costs no tokens: an image is priced by its size."""
     if not kleur or not any(c.isdigit() for c in t):
-        d.text((x, y), t, fill=(0, 0, 0), font=font)
+        if breedte_model(font):
+            plak_regel(d, x, y, t, font)
+        else:
+            d.text((x, y), t, fill=(0, 0, 0), font=font)
         return
     i = 0
     while i < len(t):
@@ -217,14 +261,18 @@ def main():
     op, neer = font.getmetrics()
     stap = op + neer - strakker
     per = (HOOG - 4) // stap
-    tekst = open(pad, encoding="utf-8", errors="replace").read()
+    try:  # bytes, decoded as the plugin does: text mode would turn a lone CR (progress bar) into a line end
+        tekst = open(pad, "rb").read().decode("utf-8", "replace")
+    except OSError as e:
+        raise SystemExit(f"kan {pad} niet lezen: {e.strerror or e}")
     regels = (tekst[1:] if tekst.startswith("\ufeff") else tekst).split("\n")  # a byte order mark is not content
     stuk = regels[eerste - 1:eerste - 1 + aantal]
     breedtes = {}
+    model = breedte_model(font) and font.beeld_posities  # the width summed from cached advances: getlength is slow (plak_regel)
 
     def breedte_van(t):
         if t not in breedtes:
-            breedtes[t] = font.getlength(t)
+            breedtes[t] = model(t)[1] if model else font.getlength(t)
         return breedtes[t]
 
     # Short lines leave most of a row empty and the empty part is paid for: lay the text in columns, read top to bottom,

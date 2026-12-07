@@ -100,7 +100,6 @@ export const ONDERDELEN: readonly (readonly [string, string])[] = [
   ['start', 'Korter begin van chat en hulpagent'],
   ['beeld', 'Bestand als afbeelding gelezen (proef)'],
   ['begin', 'Eigen aanwijzingen van tokensaver (kosten)'],
-  ['model', 'Goedkoper model voor hulpagents'],
   ['warm', 'Cache warmgehouden door een pauze'],
   ['venster', 'Eerder samengevat (berekend)'],
   ['eerder', 'Eerder bespaard, niet per onderdeel'],
@@ -113,7 +112,11 @@ export const GESCHAT_ZELF = 'zelf'
 /** What subagents on a cheaper model would have cost on Fable while the main chat ran on Fable: the use that left the Fable budget.
  * Calculated (the same tokens at Fable's prices), never in a total: on Fable they would not have written the same tokens. */
 export const GESCHAT_FABLE = 'fable'
-const SCHATTINGEN = new Set([GESCHAT, GESCHAT_ZELF, GESCHAT_FABLE])
+/** Subagents on a cheaper model the person chose (the 'hulpmodel' setting): the same tokens at the main chat's price minus what they
+ * cost. Counted per request, but a setting anyone can choose without the saver: shown apart like the lower thinking level, in no
+ * total and not in the share. Books written before 7-12-2026 hold it as the part 'model' too: read the same way, so it moves apart. */
+export const GESCHAT_MODEL = 'model'
+const SCHATTINGEN = new Set([GESCHAT, GESCHAT_ZELF, GESCHAT_FABLE, GESCHAT_MODEL])
 /** Every limit window the server reports, by a name a person reads; a kind not known is shown as it is. */
 export const limietNaam = (kind: string) => {
   const model = /fable|mythos|opus|sonnet|haiku/i.exec(kind)?.[0]
@@ -160,7 +163,32 @@ export const leegSpaar = (): SpaarBoek => ({ v: 1, dag: {} })
 export const isSpaar = (o: unknown): o is SpaarBoek => {
   const b = o as Partial<SpaarBoek> | null
 
-  return !!b && b.v === 1 && typeof b.dag === 'object' && b.dag !== null
+  if (!b || b.v !== 1 || typeof b.dag !== 'object' || b.dag === null || Array.isArray(b.dag)) return false
+  // every post two finite numbers of a sane size: a damaged book is not shown as '05', null or Infinity
+  return Object.values(b.dag).every(
+    d => !!d && typeof d === 'object' && !Array.isArray(d) && Object.values(d).every(p => !!p && getal((p as SpaarPost).usd) && getal((p as SpaarPost).tokens) && Math.abs((p as SpaarPost).usd) < 1e9 && Math.abs((p as SpaarPost).tokens) < 1e15),
+  )
+}
+/** A book with damaged posts keeps its good posts: one bad post must not stop the book from being read and written for good. */
+export const schoonSpaar = (o: unknown): SpaarBoek | null => {
+  if (isSpaar(o)) return o
+  const b = o as Partial<SpaarBoek> | null
+
+  if (!b || b.v !== 1 || typeof b.dag !== 'object' || b.dag === null || Array.isArray(b.dag)) return null
+  const dag: SpaarBoek['dag'] = {}
+  for (const [d, posten] of Object.entries(b.dag)) {
+    if (!posten || typeof posten !== 'object' || Array.isArray(posten)) continue
+    const goed = Object.entries(posten).filter(([, p]) => isSpaar({ v: 1, dag: { x: { y: p } } }))
+    if (goed.length) dag[d] = Object.fromEntries(goed)
+  }
+
+  return { v: 1, dag }
+}
+/** An old file with a measurement below the lowest rate keeps its price settings; only the measurement starts again. */
+export const herstelAbo = (o: unknown): unknown => {
+  const a = o as { usdPerPct?: unknown } | null
+
+  return a && typeof a === 'object' && getal(a.usdPerPct) && a.usdPerPct !== 0 && a.usdPerPct < MIN_USD_PER_PCT ? { ...a, usdPerPct: 0 } : o
 }
 export const boekSpaar = (b: SpaarBoek, dag: string, onderdeel: string, bron: Bron, usd: number, tokens: number): SpaarBoek => {
   if (!Number.isFinite(usd) || !Number.isFinite(tokens) || (usd === 0 && tokens === 0)) return b
@@ -187,7 +215,8 @@ export type Herkomst = { api: number; abo: number; onbekend: number }
 // `eigen` is what the saver itself left out (kaart, browser, long output, short start); `instelling` what a limit the person
 // chose made cheaper (subagents on a cheaper model): the person's own choice, not the saver's work.
 export type Tijdvak = { api: number; abo: number; onbekend: number; geschat: number; schatting: Record<string, number>; onderdeel: Record<string, number>; tokens: number; eigen: Herkomst; instelling: Herkomst }
-export const INSTELLING = new Set(['model'])
+// empty since 7-12-2026: the cheaper subagent model is shown apart (GESCHAT_MODEL); kept so `instelling` stays 0 in every total
+export const INSTELLING = new Set<string>()
 export type SpaarBeeld = { sinds: string; vandaag: Tijdvak; week: Tijdvak; totaal: Tijdvak }
 const leegVak = (): Tijdvak => ({ api: 0, abo: 0, onbekend: 0, geschat: 0, schatting: {}, onderdeel: {}, tokens: 0, eigen: { api: 0, abo: 0, onbekend: 0 }, instelling: { api: 0, abo: 0, onbekend: 0 } })
 export const spaarBeeld = (b: SpaarBoek, vandaag: string): SpaarBeeld => {
@@ -224,7 +253,8 @@ export const leegAbo = (prijsMaand = 0): Abo => ({ v: 1, prijsMaand, isEigenPrij
 export const isAbo = (o: unknown): o is Abo => {
   const a = o as Partial<Abo> | null
 
-  return !!a && a.v === 1 && [a.prijsMaand, a.p0, a.u0, a.p1, a.u1, a.usdPerPct].every(Number.isFinite) && typeof a.venster === 'string'
+  // dollars per percent: 0 (not measured yet) or at least a cent; a tiny or negative one would make the share endless
+  return !!a && a.v === 1 && [a.prijsMaand, a.p0, a.u0, a.p1, a.u1, a.usdPerPct].every(Number.isFinite) && typeof a.venster === 'string' && (a.usdPerPct === 0 || (a.usdPerPct as number) >= MIN_USD_PER_PCT)
 }
 /** Monthly list price in dollars by the plan's name; 0 when not known (the person can give their own). */
 export const standaardPrijs = (plan: string) => (/max 20x/i.test(plan) ? 200 : /max 5x/i.test(plan) ? 100 : /^max/i.test(plan) ? 100 : /^pro/i.test(plan) ? 20 : 0)
@@ -240,8 +270,9 @@ export const ijk = (a: Abo, venster: string, pct: number, usd: number): Abo => {
 }
 export const perWeek = (prijsMaand: number) => (prijsMaand * 12) / 52
 /** What a saving of `usdApi` (API value) is on this subscription: percent of the weekly limit and dollars of the price paid; null while not measured. */
+export const MIN_USD_PER_PCT = 0.01
 export const aboWaarde = (a: Abo, usdApi: number): { pct: number; geld: number } | null => {
-  if (!(a.usdPerPct > 0) || !(a.prijsMaand > 0)) return null
+  if (!(a.usdPerPct >= MIN_USD_PER_PCT) || !(a.prijsMaand > 0)) return null
   const pct = usdApi / a.usdPerPct
 
   return { pct, geld: (pct / 100) * perWeek(a.prijsMaand) }

@@ -7,7 +7,7 @@ import { t } from './taal'
 /** Tokens and dollars of one model on one day, main chat ('hoofd') or subagents ('hulp'). */
 // `s1` is the part of `schrijf` written for one hour (twice the input price, the rest 1.25 times). `uitUsd` is the output's share of `usd`,
 // `uitHoog` the part of that sent at thinking level high or above, `uitBekend` the part whose level is known at all.
-export type Post = { n: number; lees: number; schrijf: number; inn: number; uit: number; usd: number; s1?: number; uitUsd?: number; uitHoog?: number; uitBekend?: number }
+export type Post = { n: number; lees: number; schrijf: number; inn: number; uit: number; usd: number; s1?: number; t1?: number; uitUsd?: number; uitHoog?: number; uitBekend?: number }
 /** Where a request was paid from: a subscription ('abo': counts against limits, no dollars), per token ('api'), or not known (''). */
 export type Bron = 'abo' | 'api' | ''
 /** day (YYYY-MM-DD) -> "hoofd|model", "hulp|model", or with the source behind it ("hulp|model|abo") -> Post */
@@ -39,6 +39,7 @@ export const telOp = (b: Boek, dag: string, isHulp: boolean, u: Verbruik, bron: 
   p.uit += u.output_tokens
   p.usd += kosten(u.model, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.input_tokens, u.output_tokens, u.ephemeral_1h_input_tokens ?? 0)
   p.s1 = (p.s1 ?? 0) + (u.ephemeral_1h_input_tokens ?? 0)
+  p.t1 = (p.t1 ?? 0) + ((u.ephemeral_1h_input_tokens ?? 0) * (prijs(u.model, u.cache_read_input_tokens + u.cache_creation_input_tokens + u.input_tokens)?.[0] ?? 0) * 0.75) / 1e6
   const uitUsd = kosten(u.model, u.cache_read_input_tokens + u.cache_creation_input_tokens + u.input_tokens, 0, 0, u.output_tokens) - kosten(u.model, u.cache_read_input_tokens + u.cache_creation_input_tokens + u.input_tokens, 0, 0, 0)
   p.uitUsd = (p.uitUsd ?? 0) + uitUsd
   if (typeof denk === 'string' && denk in { low: 1, medium: 1, high: 1, xhigh: 1, max: 1 }) {
@@ -57,7 +58,7 @@ export const voegSamen = (schijf: Boek, erbij: Boek): Boek => {
     for (const [k, p] of Object.entries(erbij.dag[d] ?? {})) {
       const o = uit[k] ?? NUL()
       uit[k] = { n: o.n + p.n, lees: o.lees + p.lees, schrijf: o.schrijf + p.schrijf, inn: o.inn + p.inn, uit: o.uit + p.uit, usd: o.usd + p.usd }
-      for (const veld of ['s1', 'uitUsd', 'uitHoog', 'uitBekend'] as const) if (o[veld] !== undefined || p[veld] !== undefined) (uit[k] as Post)[veld] = (o[veld] ?? 0) + (p[veld] ?? 0)
+      for (const veld of ['s1', 't1', 'uitUsd', 'uitHoog', 'uitBekend'] as const) if (o[veld] !== undefined || p[veld] !== undefined) (uit[k] as Post)[veld] = (o[veld] ?? 0) + (p[veld] ?? 0)
     }
     dag[d] = uit
   }

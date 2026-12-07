@@ -211,10 +211,14 @@ const nietGelukt = (r, zo = false) => {
     ...(Number.isFinite(r.o.wacht) ? { wacht: r.o.wacht } : {}),
   }
 }
-/** What the v2 file holds for asking: the last n and what was taken off here, only when its proof is of this account. */
+/** What the v2 file holds for asking: the last n and what was taken off here, only when its proof is of this account; for an account
+ * signed in here before another one, what was kept apart for it (tegoed.ts pasStandToe). */
 const vanBestand = (tegoedTekst, a, m) => {
-  const o = leesJson(tegoedTekst)
-  const n = o.v === 2 && o.account === sleutelVan(a, m) && Number.isInteger(o.stand?.n) && o.stand.n > 0 ? o.stand.n : undefined
+  const o0 = leesJson(tegoedTekst)
+  const k = sleutelVan(a, m)
+  const ap = o0.v === 2 && o0.account !== k && o0.apart && typeof o0.apart === 'object' ? o0.apart[k] : undefined
+  const o = ap && typeof ap === 'object' ? { v: 2, account: k, stand: { n: ap.n }, lokaalAf: ap.lokaalAf } : o0
+  const n = o.v === 2 && o.account === k && Number.isInteger(o.stand?.n) && o.stand.n > 0 ? o.stand.n : undefined
   const lokaalAf = n !== undefined && isBedrag(o.lokaalAf, 0) ? Math.round(o.lokaalAf * 1e6) / 1e6 : 0
 
   return { n, lokaalAf }

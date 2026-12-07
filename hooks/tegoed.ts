@@ -32,6 +32,8 @@ export type Tegoed = {
   stand?: TegoedStand
   /** v2: dollars taken off here since that balance, not yet settled by the server. */
   lokaalAf?: number
+  /** v2: per other account signed in on this computer before, what was taken off for it and not yet sent, with the n of its last proof. */
+  apart?: Record<string, { n: number; lokaalAf: number }>
   /** v2, unsigned, from the server: computers on the account; whether the account had its welcome credit. */
   computers?: number
   welkom?: boolean
@@ -104,9 +106,15 @@ export const leesTegoed = (tekst: string): Tegoed => {
 const leesV2 = (o: Partial<Tegoed>): Tegoed => {
   const perDag = Object.fromEntries(Object.entries(o.perDag && typeof o.perDag === 'object' ? o.perDag : {}).filter(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && getal(n) && n > 0))
   const bijladen = leesBijladen(o.bijladen)
+  const apart = Object.fromEntries(
+    Object.entries(o.apart && typeof o.apart === 'object' ? o.apart : {})
+      .filter(([k, x]) => k && x && Number.isInteger(x.n) && x.n > 0 && getal(x.lokaalAf) && x.lokaalAf > 0)
+      .map(([k, x]) => [k, { n: x.n, lokaalAf: r6(x.lokaalAf) }]),
+  )
 
   return {
     v: 2,
+    ...(Object.keys(apart).length ? { apart } : {}),
     codes: Array.isArray(o.codes) ? o.codes.filter(isCode) : [],
     af: 0,
     opGemeld: o.opGemeld === true,
@@ -291,7 +299,8 @@ export const leesStandUit = (stdout: string): StandUit | StandFout => {
 /**
  * Takes a new balance into the file. Only a newer proof (higher n) replaces the balance and settles `verrekend` off what was taken off
  * here: a repeated answer changes nothing twice. A balance of another account (the person signed in with another one) replaces it
- * all; what was taken off here for the old account is dropped.
+ * all; what was taken off here for the old account and not yet sent is kept apart (with its n) and comes back when that account does:
+ * hooks/tegoed.mjs then sends it under that n, so the server settles it once (until 0.61.2 it was dropped).
  */
 export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
   const ander = t.v !== 2 || t.account !== u.stand.a
@@ -305,9 +314,14 @@ export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
   const { a: _a, ...stand } = u.stand
   // `verrekend` belongs to the number the request was sent with (vanN): only the file that still holds that number takes it off
   const isVanHier = u.vanN === undefined || t.stand?.n === u.vanN
-  const lokaalAf = ander ? 0 : isVanHier ? Math.max(0, r6((t.lokaalAf ?? 0) - u.verrekend)) : (t.lokaalAf ?? 0)
-  const { verlopen: _v, ...rest } = t
-  const n: Tegoed = { ...rest, v: 2, af: 0, account: u.stand.a, stand, lokaalAf, ...naastHier }
+  const apart = { ...(t.apart ?? {}) }
+  if (ander && t.v === 2 && t.account && t.stand && (t.lokaalAf ?? 0) > 0) apart[t.account] = { n: t.stand.n, lokaalAf: t.lokaalAf ?? 0 }
+  const terug = ander ? apart[u.stand.a] : undefined
+  delete apart[u.stand.a]
+  // back to an account with something kept apart: the request carried its n, so `verrekend` is of that amount
+  const lokaalAf = terug ? (u.vanN === terug.n ? Math.max(0, r6(terug.lokaalAf - u.verrekend)) : terug.lokaalAf) : ander ? 0 : isVanHier ? Math.max(0, r6((t.lokaalAf ?? 0) - u.verrekend)) : (t.lokaalAf ?? 0)
+  const { verlopen: _v, apart: _ap, ...rest } = t
+  const n: Tegoed = { ...rest, v: 2, af: 0, account: u.stand.a, stand, lokaalAf, ...(Object.keys(apart).length ? { apart } : {}), ...naastHier }
 
   // more credit than before (a code, a top-up, the welcome): the 'used up' message may come again
   return saldo(n) > 0 && saldo(n) > saldo(t) ? { ...n, opGemeld: false } : n

@@ -69,7 +69,7 @@ export const indexUit = (tekst: string, files: readonly { kind: string; content:
   }
   return { tekst: uit, schrijf }
 }
-export const GEHEUGEN = /[\/]LeanMap[\/](?:geheugen|plak)[\/][\w-]+\.txt$/i
+export const GEHEUGEN = /[\\/]LeanMap[\\/](?:geheugen|plak)[\\/][\w-]+\.txt$/i
 /** LeanMap/beeld: '1' reads as images on Fable only, '2' on Fable and Opus; anything else is off. A subagent counts by its own model. */
 export const beeldKeuze = (inhoud: string): '' | '1' | '2' => {
   const t = inhoud.trim()
