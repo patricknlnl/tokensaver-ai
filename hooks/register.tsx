@@ -38,7 +38,7 @@ import type { Merk } from './venster'
 import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaat, isOud, laatsteDeel, LOG_DEEL, LOG_MAX_REGELS, logNaam, promptRegel, r6, schoon, soort as logSoort, tokensVan, toolRegel, verzoekRegel, woord } from './logboek'
 import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
-import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
+import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 import { isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
 import type { Zin } from './toernooi'
 
@@ -103,9 +103,14 @@ const eigen = async ($: EngineInterface) => {
     await $.fs.write(pad, id).catch(() => undefined)
     wie = id
   }
+  // a second account leaves a mark, so the owner's chats too can say that the sum they show is of one account (isMeerAccounts)
+  if (wie !== id && !(await $.fs.read(await meerPad($)).then(() => true, () => false))) await $.fs.write(await meerPad($), '1').catch(() => undefined)
 
   return (eigenNu = wie === id ? '' : `-a${id}`)
 }
+const meerPad = async ($: EngineInterface) => `${await map($)}/LeanMap/meer-accounts`
+/** More than one Claude account counts on this computer: each has its own sum, and the band says so. */
+const isMeerAccounts = async ($: EngineInterface) => (await eigen($)) !== '' || (await $.fs.read(await meerPad($)).then(() => true, () => false))
 const taalPad = async ($: EngineInterface) => `${await map($)}/LeanMap/${TAAL_BESTAND}`
 const leesTaal = async ($: EngineInterface): Promise<Taal> => {
   const k = leesKeuze(await $.fs.read(await taalPad($)).catch(() => ''))
@@ -185,9 +190,17 @@ const leesTotaal = async ($: EngineInterface) => {
 
   return null
 }
+// The sum of all chats (of this account): what the file holds plus what this chat has not yet added to it.
+const meetTotaal = async ($: EngineInterface) => {
+  const [tot, t, perAccount] = await Promise.all([van($, ''), leesTotaal($), isMeerAccounts($)])
+  const g = await laadKas($)
+
+  return { totIn: tot.in, totUit: tot.uit, totBeeld: tot.beeld, totUsd: (t?.usd ?? 0) + g.usd - inTotaal, sinds: t?.sinds ?? g.sinds, ...(perAccount ? { perAccount } : {}) }
+}
 const meet = async ($: EngineInterface): Promise<Stand> => {
-  const [chat, tot, g, t] = await Promise.all([van($, `-${await chatId($)}`), van($, ''), laadKas($), leesTotaal($)])
-  return { chatIn: chat.in, chatUit: chat.uit, chatBeeld: chat.beeld, totIn: tot.in, totUit: tot.uit, totBeeld: tot.beeld, chatUsd: g.usd, totUsd: (t?.usd ?? 0) + g.usd - inTotaal, sinds: t?.sinds ?? g.sinds }
+  const [chat, tot] = await Promise.all([van($, `-${await chatId($)}`), meetTotaal($)])
+
+  return { chatIn: chat.in, chatUit: chat.uit, chatBeeld: chat.beeld, chatUsd: (await laadKas($)).usd, ...tot }
 }
 const getal = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, taal() === 'en' ? ',' : '.')
 const bedrag = (usd: number) => (usd < -0.004 ? tr(`${dollar(-usd)} extra kosten`, `${dollar(-usd)} extra cost`) : tr(`${dollar(Math.max(usd, 0))} bespaard`, `${dollar(Math.max(usd, 0))} saved`))
@@ -195,15 +208,17 @@ const tokens = (n: number) => (n < 0 ? tr(`${getal(-n)} tokens meer`, `${getal(-
 const datum = (s: string) => s.replace(/^\d{4}-0?(\d+)-0?(\d+)$/, '$2-$1')
 // Dollars at the official API prices: what the tokens left out would have cost to write to and read from the cache.
 // the band above the prompt: short, the amounts only (the token count is in /tokensaver and in the panel)
+// The sum is of the chats of one Claude account. With one account on the computer that is all chats; with more, the name says whose.
+const alle = (x: Stand) => (x.perAccount ? tr('dit account', 'this account') : tr('alle chats', 'all chats'))
 const balk = (isUit: boolean, x: Stand) =>
   tr(
-    `${isUit ? 'uit' : 'aan'} · deze chat ${bedrag(x.chatUsd)} · alle chats ${bedrag(x.totUsd)}${x.sinds ? ` sinds ${datum(x.sinds)}` : ''}`,
-    `${isUit ? 'off' : 'on'} · this chat ${bedrag(x.chatUsd)} · all chats ${bedrag(x.totUsd)}${x.sinds ? ` since ${datum(x.sinds)}` : ''}`,
+    `${isUit ? 'uit' : 'aan'} · deze chat ${bedrag(x.chatUsd)} · ${alle(x)} ${bedrag(x.totUsd)}${x.sinds ? ` sinds ${datum(x.sinds)}` : ''}`,
+    `${isUit ? 'off' : 'on'} · this chat ${bedrag(x.chatUsd)} · ${alle(x)} ${bedrag(x.totUsd)}${x.sinds ? ` since ${datum(x.sinds)}` : ''}`,
   )
 const cijfers = (x: Stand) =>
   tr(
-    `deze chat ${bedrag(x.chatUsd)} (${tokens(x.chatIn + x.chatUit)}) · alle chats ${bedrag(x.totUsd)}${x.sinds ? ` sinds ${datum(x.sinds)}` : ''}`,
-    `this chat ${bedrag(x.chatUsd)} (${tokens(x.chatIn + x.chatUit)}) · all chats ${bedrag(x.totUsd)}${x.sinds ? ` since ${datum(x.sinds)}` : ''}`,
+    `deze chat ${bedrag(x.chatUsd)} (${tokens(x.chatIn + x.chatUit)}) · ${alle(x)} ${bedrag(x.totUsd)}${x.sinds ? ` sinds ${datum(x.sinds)}` : ''}`,
+    `this chat ${bedrag(x.chatUsd)} (${tokens(x.chatIn + x.chatUit)}) · ${alle(x)} ${bedrag(x.totUsd)}${x.sinds ? ` since ${datum(x.sinds)}` : ''}`,
   )
 // Reads the counters again and shows them; true when this chat's numbers changed.
 const ververs = async ($: EngineInterface) => {
@@ -212,6 +227,16 @@ const ververs = async ($: EngineInterface) => {
   if (JSON.stringify(was) !== JSON.stringify(nu)) await update($, stand, () => nu)
   $.ui.status(`tokensaver.ai: ${bedrag(nu.chatUsd)}`)
   return was.chatIn !== nu.chatIn || was.chatUit !== nu.chatUit
+}
+// Every ten seconds: what the other chats saved meanwhile, so every chat of an account shows the same sum. Until 0.61.1 the band
+// kept the sum of the end of its chat's last turn, and a chat at rest showed an old one. This chat's own numbers stay as they were:
+// ververs brings those at the end of its turn, and says them in the log.
+const verversTotaal = async ($: EngineInterface) => {
+  const tot = await meetTotaal($)
+  const was = await read($, stand)
+  const { perAccount: _oud, ...rest } = was
+  const naar: Stand = { ...rest, ...tot }
+  if (JSON.stringify(was) !== JSON.stringify(naar)) await update($, stand, ({ perAccount: _weg, ...nu }) => ({ ...nu, ...tot }))
 }
 // A feature the rules name as paid, on a plan that has to pay, without credit or licence: off (licentie.ts). The rules are the
 // plugin's own unless a licence signed by the seller is in LeanMap/licentie.json.
@@ -251,40 +276,87 @@ const uitVoor = async ($: EngineInterface, f: Functie) => (await lees($)) || !(a
 // Credit bought in advance (tegoed.ts): opens the paid features while there is any; each counted saving takes its share off.
 const tegoedPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed.json`
 const leesTegoedRuw = async ($: EngineInterface) => leesTegoed(await $.fs.read(await tegoedPad($)).catch(() => ''))
+// Every change of the credit file goes through here: the file is read again, changed in one step without waiting for anything, and
+// written at once; the changes of this chat wait for each other. Until 0.61.1 a writer read the file, waited for other things (node,
+// the subscription file, the server) and then wrote what it had worked out from the old read. A balance another chat had fetched
+// meanwhile then got this chat's old "taken off here" (charged twice), or what the other chat had taken off was lost.
+// Another chat is another process and there is no lock between them: it can still write between this read and this write. That
+// loses at most one small share, and a balance written over comes back with the next answer of the server (it counts each n once).
+let tegoedRij: Promise<unknown> = Promise.resolve()
+const opTegoed = <T,>($: EngineInterface, f: (ruw: Tegoed, tekst: string) => { nieuw: Tegoed | null; uit: T }): Promise<T> => {
+  const stap = tegoedRij.then(async () => {
+    const pad = await tegoedPad($)
+    const tekst = await $.fs.read(pad).catch(() => '')
+    const r = f(leesTegoed(tekst), tekst)
+    if (r.nieuw) {
+      const { verlopen: _weg, ...opslag } = r.nieuw
+      await $.fs.write(pad, JSON.stringify(opslag))
+    }
+
+    return r.uit
+  })
+  tegoedRij = stap.catch(() => undefined)
+
+  return stap
+}
+/** Changes the credit file: `f` gets the file as it is now and gives what to write, or null to leave it as it is. */
+const wijzigTegoed = ($: EngineInterface, f: (ruw: Tegoed) => Tegoed | null) => opTegoed<null>($, ruw => ({ nieuw: f(ruw), uit: null }))
 // What is signed for this computer (codes with the server's proof, a licence), checked by node (tegoed.mjs) only when one of the two
-// files changed. When node cannot be run: no codes and no licence, not cached, so the next call tries again.
+// files changed. When node cannot be run: no codes and no licence, not cached, so the next call tries again. `tekst`: the credit
+// file as it was read for the check; what node found counts for that text only.
 let echtNu: { sleutel: string; echt: Echt } | null = null
-const echt = async ($: EngineInterface): Promise<Echt | null> => {
+const echtVan = async ($: EngineInterface): Promise<{ echt: Echt | null; tekst: string }> => {
   const [tp, lp] = [await tegoedPad($), await licentiePad($)]
-  const sleutel = `${await $.fs.read(tp).catch(() => '')}\u0000${await $.fs.read(lp).catch(() => '')}`
-  if (sleutel === '\u0000') return { codes: [], licentie: null }
-  if (echtNu?.sleutel === sleutel) return echtNu.echt
+  const tekst = await $.fs.read(tp).catch(() => '')
+  const sleutel = `${tekst}\u0000${await $.fs.read(lp).catch(() => '')}`
+  if (sleutel === '\u0000') return { echt: { codes: [], licentie: null }, tekst }
+  if (echtNu?.sleutel === sleutel) return { echt: echtNu.echt, tekst }
   const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'alles', tp, lp], { timeoutMs: 20_000 }).catch(() => null)
   const e = r && r.exitCode === 0 ? leesEchtUit(r.stdout) : null
   if (e) echtNu = { sleutel, echt: e }
 
-  return e
+  return { echt: e, tekst }
 }
+const echt = async ($: EngineInterface): Promise<Echt | null> => (await echtVan($)).echt
 /** Below this much credit the person is told once and the overview shows the buy button. */
 const BIJNA_OP = 0.5
-/** The credit as it counts here: only codes with a good proof. */
-const leesTegoedHier = async ($: EngineInterface) => echtTegoed(await leesTegoedRuw($), (await echt($)) ?? { codes: [], licentie: null }, await $.clock.now())
+/** The credit as it counts here: only codes with a good proof, of the file as node checked it. */
+const leesTegoedHier = async ($: EngineInterface) => {
+  const { echt: e, tekst } = await echtVan($)
+
+  return echtTegoed(leesTegoed(tekst), e ?? { codes: [], licentie: null }, await $.clock.now())
+}
+type Geboekt = { voor: number; r: { tegoed: Tegoed; isOp: boolean } }
 // Only while something is paid and this plan has to pay: with everything free there is nothing to take off.
 const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   const l = await licentie($)
   if (!moetBetalen(l, planVoor(await leesBron($).catch(() => ''), planNu))) return
-  const t = await leesTegoedHier($)
-  if (saldo(t) <= 0) return
-  const abo = await leesAbo($)
-  const r = schrijfAf(t, afschrijving(erbij, abo, planNu), await vandaag($))
-  if (r.tegoed === t) return
-  // only what was taken off changes: the codes in the file stay as they are (v2: lokaalAf, sent on to the server by stuurAf)
-  const ruw = await leesTegoedRuw($)
-  if (ruw.v === 2) await $.fs.write(await tegoedPad($), JSON.stringify({ ...ruw, lokaalAf: r.tegoed.lokaalAf ?? 0, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
-  else await $.fs.write(await tegoedPad($), JSON.stringify({ ...ruw, af: r.tegoed.af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }))
+  // the amount first: after that nothing is waited for between looking at the credit file and writing it
+  const bedrag = afschrijving(erbij, await leesAbo($), planNu)
+  if (!(bedrag > 0)) return
+  const dag = await vandaag($)
+  let uit: Geboekt | 'anders' | null = 'anders'
+  // node checks the file a moment after it was read here; when another chat wrote it meanwhile, the check is of another file: again
+  for (let i = 0; i < 3 && uit === 'anders'; i++) {
+    const gezien = await echtVan($)
+    const e = gezien.echt
+    if (!e) return
+    const nu = await $.clock.now()
+    uit = await opTegoed<Geboekt | 'anders' | null>($, (ruw, tekst) => {
+      if (tekst !== gezien.tekst) return { nieuw: null, uit: 'anders' }
+      const t = echtTegoed(ruw, e, nu)
+      const r = schrijfAf(t, bedrag, dag)
+      if (r.tegoed === t) return { nieuw: null, uit: null }
+      // only what was taken off changes: the rest of the file stays as it is (v2: lokaalAf, sent on to the server by stuurAf)
+      const af = ruw.v === 2 ? { lokaalAf: r.tegoed.lokaalAf ?? 0 } : { af: r.tegoed.af }
+
+      return { nieuw: { ...ruw, ...af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }, uit: { voor: saldo(t), r } }
+    })
+  }
+  if (uit === null || uit === 'anders') return
+  const { voor, r } = uit
   openWeg()
   if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf)) void stuurAf($).catch(() => undefined)
-  const voor = saldo(t)
   const na = saldo(r.tegoed)
   if (!r.isOp && voor >= BIJNA_OP && na < BIJNA_OP && na > 0) $.ui.toast(tr(`tokensaver.ai: je tegoed is bijna op (nog ${dollar(na)}). Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is nearly used up (${dollar(na)} left). Buy credit: ${koopAdres()}`))
   if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${koopAdres()}`))
@@ -311,11 +383,9 @@ const tegoedNode = async ($: EngineInterface, ...args: string[]): Promise<StandU
 
   return leesStandUit(r?.stdout ?? '')
 }
-/** A new balance into the file (read again first: another chat may have written meanwhile). */
+/** A new balance into the file as it is now (another chat may have written meanwhile). */
 const neemStand = async ($: EngineInterface, u: StandUit, extra: (t: Tegoed) => Tegoed = x => x) => {
-  const nieuw = extra(pasStandToe(await leesTegoedRuw($), u))
-  const { verlopen: _weg, ...opslag } = nieuw
-  await $.fs.write(await tegoedPad($), JSON.stringify(opslag))
+  await wijzigTegoed($, ruw => extra(pasStandToe(ruw, u)))
   openWeg()
   verlopenGemeld = false
 }
@@ -335,25 +405,22 @@ const haalStand = async ($: EngineInterface) => {
     if (ruw.v === 1 && ruw.codes.some(c => c.bewijs)) {
       const u = await tegoedNode($, 'migreer', pad)
       if (!('stand' in u) || u.stand === undefined) return meldFout($, u)
-      // read again: what was taken off meanwhile stays taken off here (naarV2)
+      // the v1 file is kept as it was; what was taken off meanwhile stays taken off here (naarV2, on the file as it is now)
       const tekst = await $.fs.read(pad).catch(() => '')
-      const v1 = leesTegoed(tekst)
-      if (v1.v === 1) {
+      if (leesTegoed(tekst).v === 1) {
         await $.fs.write(`${await map($)}/LeanMap/tegoed.v1.json`, tekst)
-        const { verlopen: _weg, ...opslag } = naarV2(v1, u)
-        await $.fs.write(pad, JSON.stringify(opslag))
+        await wijzigTegoed($, x => (x.v === 1 ? naarV2(x, u) : null))
         openWeg()
       }
     }
     const u = await tegoedNode($, 'tegoedstand', pad, await vandaag($))
     if ('stand' in u && u.stand !== undefined) {
-      const was = await leesTegoedRuw($)
-      if (was.v === 1) {
-        // no credit yet on this computer (v1 without codes): the account model from now on; an existing file is kept as it was
-        const tekst = await $.fs.read(pad).catch(() => '')
+      const tekst = await $.fs.read(pad).catch(() => '')
+      if (leesTegoed(tekst).v === 1) {
+        // no credit yet on this computer (v1 without codes): the account model from now on; an existing file is kept as it was.
+        // A code that came in meanwhile (typed in another chat) is not on the account: the file stays v1 and the next start moves it.
         if (tekst) await $.fs.write(`${await map($)}/LeanMap/tegoed.v1.json`, tekst)
-        const { verlopen: _weg, ...opslag } = naarV2(was, u)
-        await $.fs.write(pad, JSON.stringify(opslag))
+        await wijzigTegoed($, x => (x.v === 2 ? pasStandToe(x, u) : x.codes.some(c => c.bewijs) ? null : naarV2(x, u)))
         openWeg()
       } else await neemStand($, u)
       return
@@ -416,7 +483,7 @@ const vraagWelkom = async ($: EngineInterface) => {
         await neemStand($, u as StandUit, x => ({ ...x, welkom: true }))
         const na = saldo(await leesTegoedHier($))
         if (na > 0) $.ui.toast(tr(`tokensaver.ai: welkomsttegoed ${dollar(na)}: hiermee staan de betaalde onderdelen aan.`, `tokensaver.ai: welcome credit ${dollar(na)}: this turns the paid parts on.`))
-      } else if ((u as StandFout).klaar) await $.fs.write(await tegoedPad($), JSON.stringify({ ...(await leesTegoedRuw($)), welkom: true }))
+      } else if ((u as StandFout).klaar) await wijzigTegoed($, x => (x.v === 2 ? { ...x, welkom: true } : null))
     } finally {
       welkomBezig = false
     }
@@ -432,8 +499,11 @@ const vraagWelkom = async ($: EngineInterface) => {
     if (!r) return
     const u = leesWelkomUit(r.stdout)
     if ('code' in u) {
-      const v = voegCode(await leesTegoedRuw($), u.code)
-      if (v.nieuw) await $.fs.write(await tegoedPad($), JSON.stringify(v.tegoed))
+      await wijzigTegoed($, x => {
+        const v = voegCode(x, u.code)
+
+        return v.nieuw ? v.tegoed : null
+      })
       await $.fs.write(merk, '1')
       openWeg()
       $.ui.toast(tr(`tokensaver.ai: welkomsttegoed ${dollar(u.code.usd)}: hiermee staan de betaalde onderdelen aan.`, `tokensaver.ai: welcome credit ${dollar(u.code.usd)}: this turns the paid parts on.`))
@@ -448,31 +518,41 @@ let bijlaadBezig = false
 const bijlaadZoNodig = async ($: EngineInterface) => {
   if (bijlaadBezig) return
   // without automatic top-ups (nearly always) nothing to check: node is not started
-  const ruw = await leesTegoedRuw($)
-  if (!ruw.bijladen?.aan) return
-  const e = await echt($)
+  if (!(await leesTegoedRuw($)).bijladen?.aan) return
+  const gezien = await echtVan($)
+  const e = gezien.echt
   if (!e) return
+  const ruw = leesTegoed(gezien.tekst)
+  if (!ruw.bijladen?.aan) return
+  // node checked another balance than the one read here (another chat wrote meanwhile): the credit is not known now, and a top-up
+  // is a payment, so the next round asks
+  if (ruw.v === 2 && ruw.stand && e.stand && e.stand.n !== ruw.stand.n) return
   const nu = await $.clock.now()
   if (!moetBijladen(echtTegoed(ruw, e), nu)) return
   bijlaadBezig = true
   try {
     const pad = await tegoedPad($)
     // the ask is noted first: other chats wait, and a crash does not make it ask again at once
-    await $.fs.write(pad, JSON.stringify({ ...ruw, bijladen: { ...ruw.bijladen, laatst: nu } }))
+    await wijzigTegoed($, x => (x.bijladen ? { ...x, bijladen: { ...x.bijladen, laatst: nu } } : null))
     const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'bijladen', pad], { timeoutMs: 60_000 }).catch(() => null)
     const u = r ? leesBijlaadUit(r.stdout) : { fout: tr('Automatisch bijladen kon niet starten.', 'Automatic top-up could not start.'), uit: false }
-    const nieuw = await leesTegoedRuw($)
     if ('code' in u) {
-      const v = voegCode(nieuw, u.code)
-      if (!v.nieuw) return
+      const nieuw = await leesTegoedRuw($)
+      if (!voegCode(nieuw, u.code).nieuw) return
       const st = nieuw.v === 2 && r ? leesStandUit(r.stdout) : null
       if (st && st.stand !== undefined) await neemStand($, st as StandUit, x => voegCode(x, { ...u.code, bewijs: undefined }).tegoed)
-      else await $.fs.write(pad, JSON.stringify(v.tegoed))
+      else {
+        await wijzigTegoed($, x => {
+          const v = voegCode(x, u.code)
+
+          return v.nieuw ? v.tegoed : null
+        })
+      }
       openWeg()
       $.ui.toast(tr(`tokensaver.ai: automatisch bijgeladen. ${dollar(u.code.betaald)} betaald, ${dollar(u.code.usd)} tegoed erbij.`, `tokensaver.ai: topped up automatically. ${dollar(u.code.betaald)} paid, ${dollar(u.code.usd)} credit added.`))
-    } else if (u.uit && nieuw.bijladen) {
-      await $.fs.write(pad, JSON.stringify({ ...nieuw, bijladen: { ...nieuw.bijladen, aan: false, fout: u.fout } }))
-      $.ui.toast(`tokensaver.ai: ${u.fout}`)
+    } else if (u.uit) {
+      const isUit = await opTegoed<boolean>($, x => (x.bijladen ? { nieuw: { ...x, bijladen: { ...x.bijladen, aan: false, fout: u.fout } }, uit: true } : { nieuw: null, uit: false }))
+      if (isUit) $.ui.toast(`tokensaver.ai: ${u.fout}`)
     }
   } finally {
     bijlaadBezig = false
@@ -1023,11 +1103,17 @@ const bewaarLimieten = async ($: EngineInterface) => {
 const PANEEL = 'tokensaver-instellingen'
 const LEEGPANEEL: Paneel = { tik: 0, tab: 'overzicht', bezig: false, advies: null, melding: '' }
 const paneel = atom({ plugin: 'tokensaver-ai', key: 'paneel' } as const, LEEGPANEEL, { shape: 'paneel-2' })
+// One pane per id: opening an id that is open already only gives it its title again, and it stays where it stood, also behind another
+// pane or closed by the app's own mark. So a pane that is still open is closed first: the open after it is a new one, seated in front as
+// the first was. Until 0.61.1 "Settings" sometimes did nothing while something else stood on the right.
 const openPaneel = async ($: EngineInterface) => {
   await update($, paneel, p => ({ ...p, tik: p.tik + 1, melding: '' }))
+  const isOpen = await $.ui.panes().then(l => l.some(p => p.id === PANEEL), () => false)
+  if (isOpen) await $.ui.close({ id: PANEEL }).catch(() => undefined)
 
   return $.ui.open({ id: PANEEL, title: tr('tokensaver.ai instellingen', 'tokensaver.ai settings'), closeOnEscape: true })
 }
+const geenPaneel = () => tr('Hier kan geen paneel open; gebruik /tokensaver hulpmodel ... en /tokensaver hulpdenken ...', 'No panel can open here; use /tokensaver subagent-model ... and /tokensaver subagent-thinking ...')
 const tekst = (isUit: boolean) => (isUit ? tr('tokensaver.ai staat UIT (alle chats).', 'tokensaver.ai is OFF (all chats).') : tr('tokensaver.ai staat AAN (alle chats).', 'tokensaver.ai is ON (all chats).'))
 
 // Counts what shortening left out; calls wait for each other so no count is lost within this chat.
@@ -1496,7 +1582,7 @@ const keekTerug = async ($: EngineInterface, naam: string) => {
 
       return null
     }
-    if (!u) return door('fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
+    if (!u) return door(r.exitCode === GEEN_GLYPHS ? 'tekens' : 'fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0 || u.paginas.length !== 1) return door('past-niet', { tekens: s.length })
     if (!loontBeeld({ tekens: s.length, tokens: u.tokens })) return door('geen-winst', { tekens: s.length, tokens: u.tokens })
     const b = (await $.fs.read(u.paginas[0] as string, { as: 'bytes' })) as { base64: string }
@@ -2190,7 +2276,7 @@ export const register: Register = on => {
     })
     const ms = (await $.clock.now().catch(() => 0)) - start
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
-    if (!u) return door('fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
+    if (!u) return door(r.exitCode === GEEN_GLYPHS ? 'tekens' : 'fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0) return door('past-niet', { regels: totaal, stand, ms })
     if (!loontBeeld(u)) return door('geen-winst', { regels: u.regels, tekens: u.tekens, tokens: u.tokens, stand, ms })
     const kop = DWING_KOP(beeldKop(pad, 1, u))
@@ -2326,6 +2412,7 @@ export const register: Register = on => {
     if (!nu) await misschienDenk($).catch(() => undefined)
     $.clock.every(10000, async () => {
       await bewaarKas($)
+      await verversTotaal($).catch(() => undefined) // after this chat's own amount went into the sum: the band shows the file as it is
       await bewaarBoek($).catch(() => undefined)
       await bewaarSpaar($).catch(() => undefined)
       await bewaarSchade($).catch(() => undefined)
@@ -2403,7 +2490,6 @@ export const register: Register = on => {
             ),
           }
         }
-        const v = voegCode(ruwNu, c)
         // bought with automatic top-ups: the server handed out this computer's right to ask for them
         const bl = leesBijladenUit(r.stdout)
         const auto = bl
@@ -2412,9 +2498,15 @@ export const register: Register = on => {
               ` Automatic top-up is on: ${dollar(bl.bedrag)} is added when your credit drops below ${dollar(bl.onder)}, at most ${dollar(bl.maand)} a month. You can turn it off in the settings.`,
             )
           : ''
-        if (bl) await $.fs.write(await tegoedPad($), JSON.stringify({ ...v.tegoed, bijladen: bl }))
-        if (!v.nieuw) return { text: tr(`Deze code staat al op deze computer. Tegoed: ${dollar(saldo(t))}.${auto}`, `This code is already on this computer. Credit: ${dollar(saldo(t))}.${auto}`) }
-        if (!bl) await $.fs.write(await tegoedPad($), JSON.stringify(v.tegoed))
+        // The code goes into the file as it is now: what another chat took off while the server was asked stays. A file that became
+        // an account file meanwhile goes back to the form this code was activated for, as before: the next start moves the code.
+        const isNieuw = await opTegoed<boolean>($, x => {
+          const v = voegCode(x.v === 1 ? x : ruwNu, c)
+          if (!v.nieuw && !bl) return { nieuw: null, uit: false }
+
+          return { nieuw: bl ? { ...v.tegoed, bijladen: bl } : v.tegoed, uit: v.nieuw }
+        })
+        if (!isNieuw) return { text: tr(`Deze code staat al op deze computer. Tegoed: ${dollar(saldo(t))}.${auto}`, `This code is already on this computer. Credit: ${dollar(saldo(t))}.${auto}`) }
         openWeg()
 
         const totaal = dollar(saldo(await leesTegoedHier($)))
@@ -2489,7 +2581,7 @@ export const register: Register = on => {
     if (wens === 'instellingen') {
       const r = await openPaneel($).catch(() => null)
 
-      return { text: r?.isPlaced ? tr('De instellingen van tokensaver.ai staan open.', 'The tokensaver.ai settings are open.') : tr('Hier kan geen paneel open; gebruik /tokensaver hulpmodel ... en /tokensaver hulpdenken ...', 'No panel can open here; use /tokensaver subagent-model ... and /tokensaver subagent-thinking ...') }
+      return { text: r?.isPlaced ? tr('De instellingen van tokensaver.ai staan open.', 'The tokensaver.ai settings are open.') : geenPaneel() }
     }
     if (wens !== '' && wens !== 'aan' && wens !== 'uit' && !hulp && !denk)
       return {
@@ -2584,7 +2676,7 @@ export const register: Register = on => {
             }
           }}
         />
-        <Button key="instellingen" plain dimColor label={tr('Instellingen', 'Settings')} onPress={async () => void (await openPaneel($).catch(() => null))} />
+        <Button key="instellingen" plain dimColor label={tr('Instellingen', 'Settings')} onPress={async () => void ((await openPaneel($).catch(() => null))?.isPlaced || $.ui.toast(geenPaneel()))} />
       </Box>
     )
   })
@@ -3007,13 +3099,17 @@ export const register: Register = on => {
                           } catch {
                             o = { fout: tr('Geen antwoord van de server van tokensaver.ai.', 'No answer from the tokensaver.ai server.') }
                           }
-                          const t = await leesTegoedRuw($)
-                          if (!t.bijladen) return
                           // off always works here, also without the server: this computer then no longer asks
-                          if (typeof o.aan === 'boolean' || !aan) {
-                            const { fout: _weg, ...rest } = t.bijladen
-                            await $.fs.write(pad, JSON.stringify({ ...t, bijladen: { ...rest, aan: typeof o.aan === 'boolean' ? o.aan : false } }))
-                          }
+                          const aanNu = typeof o.aan === 'boolean' ? o.aan : false
+                          const zet = typeof o.aan === 'boolean' || !aan
+                          const had = await opTegoed<boolean>($, x => {
+                            if (!x.bijladen) return { nieuw: null, uit: false }
+                            if (!zet) return { nieuw: null, uit: true }
+                            const { fout: _weg, ...rest } = x.bijladen
+
+                            return { nieuw: { ...x, bijladen: { ...rest, aan: aanNu } }, uit: true }
+                          })
+                          if (!had) return
                           if (typeof o.fout === 'string') $.ui.toast(aan ? o.fout : tr(`Uit op deze computer. ${o.fout}`, `Off on this computer. ${o.fout}`))
                           else $.ui.toast(aan ? tr('Automatisch bijladen staat aan.', 'Automatic top-up is on.') : tr('Automatisch bijladen staat uit.', 'Automatic top-up is off.'))
                         }}

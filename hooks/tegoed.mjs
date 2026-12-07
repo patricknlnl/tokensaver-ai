@@ -191,12 +191,12 @@ const naast = o => ({
   ...(o.bijladen && typeof o.bijladen === 'object' && isBedrag(o.bijladen.bedrag, 1) && isBedrag(o.bijladen.onder, 0) && isBedrag(o.bijladen.maand, 1) ? { bijladen: { bedrag: o.bijladen.bedrag, onder: o.bijladen.onder, maand: o.bijladen.maand, aan: o.bijladen.aan !== false } } : {}),
 })
 /** A good answer with a balance proof: the stand line, or null when the proof does not check out (or is past its time already). */
-const metStand = (o, a, m, publiek) => {
+const metStand = (o, a, m, publiek, vanN) => {
   const st = controleerStand(o.bewijs, sleutelVan(a, m), m, { publiek })
   if (!st || st.verlopen) return null
   const { verlopen: _weg, ...rest } = st
 
-  return { stand: { ...rest, bewijs: o.bewijs }, verrekend: isBedrag(o.verrekend, 0) ? o.verrekend : 0, ...naast(o) }
+  return { stand: { ...rest, bewijs: o.bewijs }, verrekend: isBedrag(o.verrekend, 0) ? o.verrekend : 0, ...(vanN !== undefined ? { vanN } : {}), ...naast(o) }
 }
 /** What a refusal means for the plugin: the account routes not known (404) or no connection = geen; a sixth computer = teVeel. */
 const nietGelukt = (r, zo = false) => {
@@ -229,15 +229,15 @@ export const tegoedStand = async (tegoedTekst, { server = process.env.TOKENSAVER
   const r = await post(server, '/tegoed/stand', { account: a, machine: m, lokaalAf, ...(n !== undefined ? { n } : {}), ...(dag && DAG.test(dag) ? { dag } : {}) })
   if (!r || !r.ok) return nietGelukt(r)
 
-  return metStand(r.o, a, m, publiek) ?? { fout: klopt() }
+  return metStand(r.o, a, m, publiek, n) ?? { fout: klopt() }
 }
 /** Sends what was taken off here since the last proof. A stand line; a 409 (n not the last) carries a fresh proof with verrekend 0. */
 export const tegoedAf = async (tegoedTekst, dag, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account() } = {}) => {
   const { n, lokaalAf } = vanBestand(tegoedTekst, a, m)
   if (n === undefined) return { fout: t('Nog geen stand van het tegoed.', 'No credit balance yet.') }
   const r = await post(server, '/tegoed/af', { account: a, machine: m, bedrag: lokaalAf, dag: dag && DAG.test(dag) ? dag : new Date().toISOString().slice(0, 10), n })
-  if (r && r.ok) return metStand(r.o, a, m, publiek) ?? { fout: klopt() }
-  const vers = r && r.status === 409 && typeof r.o.bewijs === 'string' ? metStand({ ...r.o, verrekend: 0 }, a, m, publiek) : null
+  if (r && r.ok) return metStand(r.o, a, m, publiek, n) ?? { fout: klopt() }
+  const vers = r && r.status === 409 && typeof r.o.bewijs === 'string' ? metStand({ ...r.o, verrekend: 0 }, a, m, publiek, n) : null
 
   return { ...nietGelukt(r), ...(vers ?? {}) }
 }
@@ -270,11 +270,12 @@ export const bijladen = async (tegoedTekst, { server = process.env.TOKENSAVER_SE
   const b = bijladenUit(tegoedTekst)
   if (!b) return { fout: t('Automatisch bijladen staat niet aan op deze computer.', 'Automatic top-up is not on for this computer.'), uit: true }
   const v2 = isV2(tegoedTekst)
-  const r = await post(server, '/bijladen', v2 ? { v: 2, account: a, machine: m, sleutel: b.sleutel } : { abo: b.abo, machine: m, sleutel: b.sleutel })
+  const { n } = vanBestand(tegoedTekst, a, m)
+  const r = await post(server, '/bijladen', v2 ? { v: 2, account: a, machine: m, sleutel: b.sleutel, ...(n !== undefined ? { n } : {}) } : { abo: b.abo, machine: m, sleutel: b.sleutel })
   if (!r) return { fout: geenVerbinding() }
   if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }), ...(r.o.uit === true ? { uit: true } : {}) }
   if (v2) {
-    const s = metStand(r.o, a, m, publiek)
+    const s = metStand(r.o, a, m, publiek, n)
     const c = r.o.code && typeof r.o.code === 'object' ? codeVan(r.o.code) : null
 
     return s && c ? { code: { ...c, bewijs: r.o.bewijs }, ...s } : { fout: klopt() }
@@ -300,10 +301,11 @@ export const activeer = async (code, { server = process.env.TOKENSAVER_SERVER ||
   if (!controleer(code, publiek)) return { fout: ONGELDIG() }
   // the account model: the code's credit goes onto the account; the answer is the new balance
   if (isV2(tegoedTekst)) {
-    const r = await post(server, '/activeer', { v: 2, code: String(code).trim(), account: a, machine: m })
+    const { n } = vanBestand(tegoedTekst, a, m)
+    const r = await post(server, '/activeer', { v: 2, code: String(code).trim(), account: a, machine: m, ...(n !== undefined ? { n } : {}) })
     if (!r) return { fout: geenVerbinding(true) }
     if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }) }
-    const s = metStand(r.o, a, m, publiek)
+    const s = metStand(r.o, a, m, publiek, n)
     const c = r.o.code && typeof r.o.code === 'object' ? codeVan(r.o.code) : null
     const b = leesBijladen(r.o.bijladen)
 
@@ -346,11 +348,12 @@ export const account = (pad) => {
  */
 export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), tegoedTekst = '' } = {}) => {
   const v2 = isV2(tegoedTekst)
-  const r = await post(server, '/welkom', v2 ? { v: 2, account: a, machine: m } : { machine: m, account: a })
+  const { n } = vanBestand(tegoedTekst, a, m)
+  const r = await post(server, '/welkom', v2 ? { v: 2, account: a, machine: m, ...(n !== undefined ? { n } : {}) } : { machine: m, account: a })
   if (!r) return { fout: geenVerbinding() }
   if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }), ...(r.o.klaar === true ? { klaar: true } : {}) }
   // the account model: the welcome is on the account; the answer is the new balance (a stand line, no code)
-  if (v2) return metStand(r.o, a, m, publiek) ?? { fout: klopt() }
+  if (v2) return metStand(r.o, a, m, publiek, n) ?? { fout: klopt() }
   const c = controleerBewijs(r.o.bewijs, m, publiek)
 
   return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: klopt() }
@@ -401,7 +404,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   else if (opdracht === 'machine') klaar({ machine: machine() })
   else if (opdracht === 'alles') klaar(alles(lees(a), lees(b)))
   // with a v2 credit file: the account form, and the stand line next to the code
-  else if (opdracht === 'activeer') activeer(a, { tegoedTekst: b ? lees(b) : '' }).then(r => klaar(r.code ? { ...r.code, ...(r.stand ? { stand: r.stand, verrekend: r.verrekend, nieuw: r.nieuw, ...(r.computers !== undefined ? { computers: r.computers } : {}), ...(r.welkom !== undefined ? { welkom: r.welkom } : {}) } : {}) } : null, r.fout))
+  else if (opdracht === 'activeer') activeer(a, { tegoedTekst: b ? lees(b) : '' }).then(r => klaar(r.code ? { ...r.code, ...(r.stand ? { stand: r.stand, verrekend: r.verrekend, nieuw: r.nieuw, ...(r.vanN !== undefined ? { vanN: r.vanN } : {}), ...(r.computers !== undefined ? { computers: r.computers } : {}), ...(r.welkom !== undefined ? { welkom: r.welkom } : {}) } : {}) } : null, r.fout))
   // always a JSON line, also when it did not work: the plugin reads why
   else if (opdracht === 'bijladen') bijladen(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'stand' && (b === 'aan' || b === 'uit')) stand(lees(a), b === 'aan').then(r => process.stdout.write(`${JSON.stringify(r)}\n`))

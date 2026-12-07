@@ -42,7 +42,7 @@ export type Tegoed = {
 export type TegoedStand = { saldo: number; tot: string; n: number; bewijs: string }
 /** What hooks/tegoed.mjs prints after tegoedstand, af, migreer, welkom (v2): a new balance, or why not. `geen`: the server does not know
  * the account routes or cannot be reached (stay on v1). `teVeel`: a sixth computer on the account. */
-export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; computers?: number; welkom?: boolean; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
+export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; vanN?: number; computers?: number; welkom?: boolean; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
 export type StandFout = { fout: string; geen: boolean; teVeel: boolean; klaar: boolean; wacht?: number; stand?: undefined }
 /** Send what was taken off here from this much on, or when the last send is this long ago. */
 export const AF_DREMPEL = 0.25
@@ -274,6 +274,7 @@ export const leesStandUit = (stdout: string): StandUit | StandFout => {
       return {
         stand: { saldo: st.saldo, tot: st.tot, n: st.n, bewijs: st.bewijs, a: st.a },
         verrekend: getal(o.verrekend) && o.verrekend > 0 ? o.verrekend : 0,
+        ...(Number.isInteger(o.vanN) ? { vanN: o.vanN } : {}),
         ...(Number.isInteger(o.computers) ? { computers: o.computers } : {}),
         ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
         ...(b && getal(b.bedrag) && getal(b.onder) && getal(b.maand) ? { bijladen: { bedrag: b.bedrag, onder: b.onder, maand: b.maand, aan: b.aan !== false } } : {}),
@@ -302,7 +303,9 @@ export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
   }
   if (!isNieuwer) return { ...t, ...naastHier }
   const { a: _a, ...stand } = u.stand
-  const lokaalAf = ander ? 0 : Math.max(0, r6((t.lokaalAf ?? 0) - u.verrekend))
+  // `verrekend` belongs to the number the request was sent with (vanN): only the file that still holds that number takes it off
+  const isVanHier = u.vanN === undefined || t.stand?.n === u.vanN
+  const lokaalAf = ander ? 0 : isVanHier ? Math.max(0, r6((t.lokaalAf ?? 0) - u.verrekend)) : (t.lokaalAf ?? 0)
   const { verlopen: _v, ...rest } = t
   const n: Tegoed = { ...rest, v: 2, af: 0, account: u.stand.a, stand, lokaalAf, ...naastHier }
 

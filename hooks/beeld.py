@@ -1,6 +1,7 @@
 """Draws a text file as images a model with image input reads for fewer tokens than the same text.
 python beeld.py <file> <first line, 1-based> <number of lines> <veilig|midden|gemini|dicht> <output folder> <name>
-Prints one JSON line: {"paginas": [paths], "regels": n, "tekens": n, "tokens": n, "volgende": line or 0}.
+Prints one JSON line: {"paginas": [paths], "regels": n, "tekens": n, "tokens": n, "volgende": line or 0, "vervangen": n}.
+A character the font has no glyph for is drawn as its escape (\\u4e2d); if more than 1% of the text needs that, exit code 3.
 Trial (see VERSLAG, 3 December 2026). An image costs width x height / 750 tokens whatever is on it. Measured, 280 fields of
 random text per setting: 'veilig' (Consolas 16) was read without error by Sonnet; 'dicht' (Verdana 8) was read 279 of 280
 by Fable and is not for a cheaper model. At most 15 pages a call; needs Pillow.
@@ -18,6 +19,11 @@ BREED, HOOG, MAX, KOLOMMEN, GOOT = 1008, 1280, 15, 5, 9
 NUMMERS = os.environ.get("BEELD_NUMMERS") == "1"
 # letter types, size, and what is taken off the row height. Verdana 8 has rows of 11 pixels; at 10 Fable read as well
 # (279 of 280 fields both, 4 December 2026), at 9 worse (270), and narrower letters (Tahoma 8) worse still (260 to 263).
+# Languages in which indentation is syntax: there 3 and 4 spaces must look different, so it is drawn at full width.
+SYNTAX_INSPRONG = {".py", ".pyi", ".pyw", ".yml", ".yaml", ".pug", ".jade", ".haml", ".slim", ".sass", ".styl", ".coffee", ".nim", ".gd", ".fs", ".fsx", ".hs"}
+# Share of the visible characters that may lack a glyph. Each becomes an escape of 4 to 10 characters: above this the image
+# is both wider and unreadable (CJK text, emoji) and the plain text is the better choice.
+MAX_ONTBREKEND = 0.01
 STAND = {"veilig": (("consola.ttf", "Menlo.ttc", "DejaVuSansMono.ttf"), 16, 0), "midden": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "gemini": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "dicht": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 8, 1)}
 
 
@@ -32,24 +38,110 @@ def lettertype(namen, px):
     raise SystemExit("geen lettertype gevonden")
 
 
-def kaal_regel(regel):
+def kaal_regel(regel, vol=False):
     regel = regel.rstrip().replace("\t", "    ")
     kaal = regel.lstrip(" ")
-    return " " * ((len(regel) - len(kaal) + 1) // 2) + kaal  # indentation at half width: the empty pixels are paid for too
+    n = len(regel) - len(kaal)
+    # indentation at half width (the empty pixels are paid for too), but at full width where it is syntax (vol: SYNTAX_INSPRONG)
+    return " " * (n if vol else (n + 1) // 2) + kaal
+
+
+def ontsnap(c):
+    o = ord(c)
+    return f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}" if o < 0x10000 else f"\\U{o:08x}"
+
+
+def glyph_toets(font):
+    """-> function(c): True if the font has no glyph for c. Pillow has no cmap API: a missing glyph is drawn as the font's
+    .notdef box, as is a noncharacter (U+10FFFF) that no font maps, so the same mask, box and advance means missing. Cached."""
+    def beeld_van(c):
+        m = font.getmask(c)
+        return m.size, bytes(m), font.getbbox(c), font.getlength(c)
+    leeg, cache = beeld_van("\U0010ffff"), {}
+
+    def mist(c):
+        if c not in cache:
+            cache[c] = beeld_van(c) == leeg
+        return cache[c]
+    return mist
+
+
+def vervang(regels, mist):
+    """Rows -> (rows with each character without a glyph as its escape, number replaced in each row, number of those that
+    count). Control and format characters (ESC of coloured output, zero-width) are escaped but do not count towards
+    MAX_ONTBREKEND, nor does whitespace."""
+    import unicodedata
+    uit, vervangen, telt = [], [], 0
+    for r in regels:
+        n = 0
+        if not r.isascii() or any(c < " " or c == "\x7f" for c in r):
+            d = []
+            for c in r:
+                if c != " " and mist(c):
+                    d.append(ontsnap(c))
+                    n += 1
+                    telt += not c.isspace() and not unicodedata.category(c).startswith("C")
+                else:
+                    d.append(c)
+            r = "".join(d)
+        uit.append(r)
+        vervangen.append(n)
+    return uit, vervangen, telt
+
+
+def breedte_model(font):
+    """For the basic layout: function(regel, ruim) -> the length of the longest start that fits, or None if all of it fits.
+    Reads only one character past that start. None for raqm."""
+    from PIL import ImageFont
+    if font.layout_engine != ImageFont.Layout.BASIC:
+        return None
+    if not hasattr(font, "beeld_maat"):
+        w, paar = {}, {}
+
+        def maat(regel, ruim):
+            x, vorig = 0.0, ""
+            for i, c in enumerate(regel):
+                if c not in w:
+                    w[c] = font.getlength(c)
+                x += w[c]
+                if vorig:
+                    if vorig + c not in paar:
+                        paar[vorig + c] = font.getlength(vorig + c) - w[vorig] - w[c]
+                    x += paar[vorig + c]
+                if x > ruim:
+                    return i
+                vorig = c
+            return None
+        font.beeld_maat = maat
+    return font.beeld_maat
 
 
 def breek(regel, font, ruim):
-    """One line of the file (after kaal_regel) -> the rows it takes; a continuation row starts with two spaces."""
-    uit = []
-    while font.getlength(regel) > ruim:
-        laag, k = 1, len(regel)  # the longest start that fits, by halving
-        while laag < k:
-            mid = (laag + k + 1) // 2
-            if font.getlength(regel[:mid]) > ruim:
-                k = mid - 1
-            else:
-                laag = mid
-        k = max(1, laag)
+    """One line of the file (after kaal_regel) -> the rows it takes; a continuation row starts with two spaces.
+    Only a start that could fill one row is measured, never the whole rest: measuring the rest each row made one 110 kB
+    line take 61 s ('dicht'). With Pillow's basic layout a width is the sum of the advances plus the kerning of each pair,
+    so the start is found by adding those up (one getlength call per character and per pair, cached): a getlength costs
+    about 27 us a character here, too slow to call even a few times a row. test_beeld.py checks the rows against the old way."""
+    uit, m, maat = [], 64, breedte_model(font)
+    while True:
+        if maat:
+            k = maat(regel, ruim)  # None: the whole rest fits
+            if k is None:
+                break
+        else:  # raqm shapes, so widths do not add up: measure starts, grown by doubling, then halve inside
+            while m < len(regel) and font.getlength(regel[:m]) <= ruim:
+                m *= 2
+            if m >= len(regel) and font.getlength(regel) <= ruim:
+                break
+            laag, k = 1, min(m, len(regel)) - 1  # the longest start that fits, by halving; regel[:k + 1] does not fit
+            while laag < k:
+                mid = (laag + k + 1) // 2
+                if font.getlength(regel[:mid]) > ruim:
+                    k = mid - 1
+                else:
+                    laag = mid
+            k, m = laag, max(64, 2 * laag)
+        k = max(1, k)
         s = regel.rfind(" ", int(k * 0.6), k)
         k = s if s > 0 else k
         uit.append(regel[:k])
@@ -111,7 +203,8 @@ def main():
     op, neer = font.getmetrics()
     stap = op + neer - strakker
     per = (HOOG - 4) // stap
-    regels = open(pad, encoding="utf-8", errors="replace").read().split("\n")
+    tekst = open(pad, encoding="utf-8", errors="replace").read()
+    regels = (tekst[1:] if tekst.startswith("\ufeff") else tekst).split("\n")  # a byte order mark is not content
     stuk = regels[eerste - 1:eerste - 1 + aantal]
     breedtes = {}
 
@@ -123,7 +216,12 @@ def main():
     # Short lines leave most of a row empty and the empty part is paid for: lay the text in columns, read top to bottom,
     # left to right, a grey rule between them. The number of columns that gives the fewest pixels wins.
     beste, slechter = None, 0
-    schoon = [kaal_regel(r) for r in stuk]
+    vol = os.path.splitext(pad)[1].lower() in SYNTAX_INSPRONG
+    schoon, vervangen, telt = vervang([kaal_regel(r, vol) for r in stuk], glyph_toets(font))
+    zichtbaar = sum(1 for r in stuk for c in r if not c.isspace())
+    if telt > MAX_ONTBREKEND * zichtbaar:
+        sys.stderr.write(f"{telt} of {zichtbaar} characters cannot be drawn in this font\n")
+        raise SystemExit(3)
     if NUMMERS:
         schoon = [f"{eerste + i}: {r}" if r else r for i, r in enumerate(schoon)]
     for k in range(1, KOLOMMEN + 1):
@@ -134,7 +232,8 @@ def main():
                 delen.append([] if leeg else [""])  # a run of empty lines: one empty row
                 leeg = True
             else:
-                delen.append([r] if breedte_van(r) <= ruim else breek(r, font, ruim))
+                # a line with more characters than a row has pixels: breek gives the same rows and measures only the start
+                delen.append([r] if len(r) <= BREED and breedte_van(r) <= ruim else breek(r, font, ruim))
                 leeg = False
         paginas, gedaan = opmaak(delen, k, per, breedte_van, eerste)
         # a line broken in two reads worse (a name or a number cut in half): narrow columns must win clearly to be chosen
@@ -165,7 +264,7 @@ def main():
         paginas.append(doel.replace("\\", "/"))
         tokens += round(b * h / 750)
     volgende = eerste + gedaan if eerste - 1 + gedaan < len(regels) else 0
-    print(json.dumps({"paginas": paginas, "regels": gedaan, "tekens": sum(len(x) for x in stuk[:gedaan]), "tokens": tokens, "kolommen": k, "volgende": volgende, "bereik": bereiken}))
+    print(json.dumps({"paginas": paginas, "regels": gedaan, "tekens": sum(len(x) for x in stuk[:gedaan]), "tokens": tokens, "kolommen": k, "volgende": volgende, "bereik": bereiken, "vervangen": sum(vervangen[:gedaan])}))
 
 
 if __name__ == "__main__":

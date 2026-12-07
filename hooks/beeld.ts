@@ -99,7 +99,9 @@ export const DWING_KOP = (kop: string) =>
 export const UITVOER_KOP = (pad: string) => `[tokensaver.ai: this output is an image of the text; a character may be misread. The exact text: Read ${pad} with offset and limit.]`
 export const magUitvoerBeeld = (model: string, isHulp: boolean, tekens: number, hulpModel = '') => beeldStand(model, isHulp, hulpModel) === 'dicht' && tekens >= MIN_TEKENS
 
-export type BeeldUit = { paginas: string[]; regels: number; tekens: number; tokens: number; kolommen: number; volgende: number; bereik?: [number, number][][] }
+/** beeld.py's exit code when too much of the text has no glyph in its font (Chinese, emoji): it draws nothing and the text goes as text. */
+export const GEEN_GLYPHS = 3
+export type BeeldUit = { paginas: string[]; regels: number; tekens: number; tokens: number; kolommen: number; volgende: number; bereik?: [number, number][][]; vervangen?: number }
 /** Per image, per column: the file's first and last line on it. Anything else is dropped (an older beeld.py gives none). */
 const goedBereik = (x: unknown): [number, number][][] | undefined =>
   Array.isArray(x) &&
@@ -115,7 +117,7 @@ export const leesBeeldUit = (stdout: string): BeeldUit | null => {
     if (!Array.isArray(j.paginas) || !j.paginas.length || !j.paginas.every(p => typeof p === 'string')) return null
     const g = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0)
 
-    return { paginas: j.paginas, regels: g(j.regels), tekens: g(j.tekens), tokens: g(j.tokens), kolommen: g(j.kolommen) || 1, volgende: g(j.volgende), bereik: goedBereik(j.bereik) }
+    return { paginas: j.paginas, regels: g(j.regels), tekens: g(j.tekens), tokens: g(j.tokens), kolommen: g(j.kolommen) || 1, volgende: g(j.volgende), bereik: goedBereik(j.bereik), vervangen: g(j.vervangen) }
   } catch {
     return null
   }
@@ -126,6 +128,8 @@ export const beeldKop = (pad: string, eerste: number, u: BeeldUit) =>
   (u.kolommen > 1 ? `, each ${u.kolommen} columns: read a column top to bottom, then the next one to its right` : '') +
   `. ${u.volgende ? `More: offset ${u.volgende}.` : 'That is the end of the file.'}` +
   bereikTekst(u.bereik) +
+  // beeld.py draws a character its font has no glyph for as its escape: said here, or the model takes the escape for the file's text
+  (u.vervangen ? ` Characters the font cannot draw (${u.vervangen}) are written as escapes such as \\u2192; the file has the characters themselves.` : '') +
   ' A character may be misread: anything you will copy exactly, read with Read (offset and limit on its line).'
 
 /** The compaction window the plugin sets: the file's number, or 200,000 when the memory file is on and the person set none. */
