@@ -6,7 +6,9 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 
 const VERSIE = 11, HUIS = os.homedir();
-const BASIS = process.platform === 'win32' ? process.env.LOCALAPPDATA || path.join(HUIS, 'AppData/Local') : process.platform === 'darwin' ? path.join(HUIS, 'Library/Application Support') : path.join(HUIS, '.local/share');
+// The desktop app from the Windows Store gets its own copy of this folder from Windows; a terminal sees the plain one. When the app's copy exists, every surface uses it, so the credit, the settings and the counters are the same in both.
+const pakket = b => { const p = path.join(b, 'Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local'); return fs.existsSync(path.join(p, 'LeanMap')) ? p : b; };
+const BASIS = process.platform === 'win32' ? pakket(process.env.LOCALAPPDATA || path.join(HUIS, 'AppData/Local')) : process.platform === 'darwin' ? path.join(HUIS, 'Library/Application Support') : path.join(HUIS, '.local/share');
 const KAARTEN = path.join(BASIS, 'LeanMap'), CHATS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HUIS, '.claude'), 'projects');
 const MAXREGEL = 32e6, MAXTEKST = 50e6;
 
@@ -381,11 +383,12 @@ function passages(d, r, woorden) {
   return uit.length ? '\nPassages with rare words of the task (maybe not all):\n' + uit.sort((a, b) => a[0] - b[0]).map(x => x[1]).join('\n') : '';
 }
 let pasBij = null;
+let openVanMap = () => []; try { ({ openVanMap } = await import('../../../hooks/tegoed.mjs')); } catch { } // the signed check; without it nothing paid opens
 function main() {
   const a = process.argv.slice(2);
   if (!a.length || a[0] === '--help') return 'kaart <file or chat id> [nr,nr | nr-nr | find <word,word> | lines <a-b> | map <word> | map <nr> | map <a-b>] [results]   or   kaart chats [word]   or   kaart counter';
   if (a[0] === 'counter') { const t = telLees(TELF); return t ? `${t.n} calls since ${kort(String(t.sinds), 10)}: input ${t.inG.toLocaleString('en-US')} tokens shown instead of about ${t.inZ.toLocaleString('en-US')}, saved ${(t.inZ - t.inG).toLocaleString('en-US')} (57% of each file once per chat, as measured; files over 25,000 tokens not counted)` : 'nothing counted yet'; }
-  let open = []; try { open = JSON.parse(fs.readFileSync(path.join(KAARTEN, 'open.json'), 'utf8')).open; } catch { } // written by the plugin: what the licence and the credit open
+  const open = openVanMap(KAARTEN); // written by the plugin: what the licence and the credit open; counts only with a signed credit or licence beside it
   if (!Array.isArray(open) || !open.includes('kaart')) return 'tokensaver.ai: the map needs credit (none left, or no licence on this computer). Read the file normally. Credit: https://api.tokensaver.ai/buy';
   if (a[0] === 'chats') return lijstChats(a.slice(1).join(' '));
   const pad = /^[0-9a-f]{8}[0-9a-f-]{0,28}$/.test(a[0]) && !fs.existsSync(a[0]) ? zoekChatBestand(a[0]) || fout('no such chat') : a[0];

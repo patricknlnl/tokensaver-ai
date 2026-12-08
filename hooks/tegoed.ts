@@ -37,6 +37,8 @@ export type Tegoed = {
   /** v2, unsigned, from the server: computers on the account; whether the account had its welcome credit. */
   computers?: number
   welkom?: boolean
+  /** Costs (grondslag dollars) of a settlement without saving, not yet set off against a later saving; 0 or more. */
+  kostOpen?: number
   /** v2, worked out (never stored): the proof's time has passed. */
   verlopen?: boolean
 }
@@ -48,6 +50,13 @@ export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; 
 export type StandFout = { fout: string; geen: boolean; teVeel: boolean; klaar: boolean; wacht?: number; stand?: undefined }
 /** Send what was taken off here from this much on, or when the last send is this long ago. */
 export const AF_DREMPEL = 0.25
+/**
+ * At most this many other accounts keep what was taken off for them apart (pasStandToe), so the file stays small. Past it the one kept
+ * apart longest is dropped, and what it held is lost to the seller: it can only be settled under that account's own last proof, which
+ * needs that account signed in here again, and a ninth account in between is rare. Each amount is below AF_DREMPEL or a few minutes'
+ * use, since it is sent from AF_DREMPEL on and every AF_WACHT.
+ */
+export const APART_MAX = 8
 export const AF_WACHT = 5 * 60_000
 /** A proof still counts this long after its time (clocks differ a little). */
 export const SPELING_MS = 10 * 60_000
@@ -98,18 +107,21 @@ export const leesTegoed = (tekst: string): Tegoed => {
 
     const bijladen = leesBijladen(o.bijladen)
 
-    return { v: 1, codes: o.codes.filter(isCode), af: Math.max(0, o.af), opGemeld: o.opGemeld === true, ...(Object.keys(perDag).length ? { perDag } : {}), ...(bijladen ? { bijladen } : {}) }
+    return { v: 1, codes: o.codes.filter(isCode), af: Math.max(0, o.af), opGemeld: o.opGemeld === true, ...kostOpenVan(o), ...(Object.keys(perDag).length ? { perDag } : {}), ...(bijladen ? { bijladen } : {}) }
   } catch {
     return leegTegoed()
   }
 }
+// a file from before 0.61.4 has none: nothing open
+const kostOpenVan = (o: Partial<Tegoed>) => (getal(o.kostOpen) && o.kostOpen > 0 && o.kostOpen < 1e9 ? { kostOpen: r6(o.kostOpen) } : {})
 const leesV2 = (o: Partial<Tegoed>): Tegoed => {
   const perDag = Object.fromEntries(Object.entries(o.perDag && typeof o.perDag === 'object' ? o.perDag : {}).filter(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && getal(n) && n > 0))
   const bijladen = leesBijladen(o.bijladen)
   const apart = Object.fromEntries(
     Object.entries(o.apart && typeof o.apart === 'object' ? o.apart : {})
       .filter(([k, x]) => k && x && Number.isInteger(x.n) && x.n > 0 && getal(x.lokaalAf) && x.lokaalAf > 0)
-      .map(([k, x]) => [k, { n: x.n, lokaalAf: r6(x.lokaalAf) }]),
+      .map(([k, x]) => [k, { n: x.n, lokaalAf: r6(x.lokaalAf) }])
+      .slice(-APART_MAX),
   )
 
   return {
@@ -123,6 +135,7 @@ const leesV2 = (o: Partial<Tegoed>): Tegoed => {
     ...(isStand(o.stand) ? { stand: { saldo: o.stand.saldo, tot: o.stand.tot, n: o.stand.n, bewijs: o.stand.bewijs } } : {}),
     ...(Number.isInteger(o.computers) && (o.computers as number) >= 0 ? { computers: o.computers } : {}),
     ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
+    ...kostOpenVan(o),
     ...(Object.keys(perDag).length ? { perDag } : {}),
     ...(bijladen ? { bijladen } : {}),
   }
@@ -142,10 +155,15 @@ export const voegCode = (t: Tegoed, c: Code): { tegoed: Tegoed; nieuw: boolean }
  * subscription as the share of its price (only once that could be measured). Never of an estimate, never of a cheaper model the person chose.
  * The price is the plan's list price (standaardPrijs: Pro $20, Max 5x $100, Max 20x $200), never the one typed with
  * /tokensaver abonnement, which only changes what the panel shows; a plan not known pays nothing on the subscription part. */
-export const afschrijving = (erbij: SpaarBoek, abo: Abo, plan: string): number => {
+export const afschrijving = (erbij: SpaarBoek, abo: Abo, plan: string): number => afrekening(erbij, abo, plan, 0).bedrag
+/** As afschrijving, with costs carried over: `kostOpen` (costs of earlier settlements not yet set off) comes off this grondslag first,
+ * and what stays negative is carried on. So the share taken over time is 5% of (saving less costs), however often it is settled,
+ * and never below nought. */
+export const afrekening = (erbij: SpaarBoek, abo: Abo, plan: string, kostOpen: number): { bedrag: number; kostOpen: number } => {
   const t = spaarBeeld(erbij, '9999-12-31').totaal
+  const g = grondslag(t.eigen, { ...abo, prijsMaand: standaardPrijs(plan) }).bedrag - (Number.isFinite(kostOpen) && kostOpen > 0 ? kostOpen : 0)
 
-  return Math.max(0, grondslag(t.eigen, { ...abo, prijsMaand: standaardPrijs(plan) }).bedrag) * AANDEEL
+  return g > 0 ? { bedrag: g * AANDEEL, kostOpen: 0 } : { bedrag: 0, kostOpen: r6(-g) }
 }
 /** Takes `bedrag` off, never below nought, and books it on `dag` (yyyy-mm-dd) when given. `isOp`: the credit ran out just now and
  * the message was not given yet. */
@@ -241,14 +259,29 @@ export const leesCodeUit = (stdout: string): Code | null => {
 }
 /** What `tegoed.mjs alles` found really signed for this computer: the codes (amounts as signed) and the licence, if any. */
 /** `stand` (v2 files only): the file's balance proof as checked for this account and computer, null when it is not good. */
-export type Echt = { codes: Code[]; licentie: Licentie | null; stand?: { saldo: number; tot: string; n: number } | null }
+/** The texts the server signed for this account and computer (`alles` gives them when they check out). */
+export type Teksten = { versie: string; tot: string; teksten: Record<string, string> }
+export type Echt = { codes: Code[]; licentie: Licentie | null; stand?: { saldo: number; tot: string; n: number } | null; teksten?: Teksten }
+const leesTeksten = (x: unknown): Teksten | null => {
+  if (!x || typeof x !== 'object') return null
+  const o = x as { versie?: unknown; tot?: unknown; teksten?: unknown }
+  if (typeof o.versie !== 'string' || typeof o.tot !== 'string' || !o.teksten || typeof o.teksten !== 'object' || Array.isArray(o.teksten)) return null
+  const uit: Record<string, string> = {}
+  for (const [k, v] of Object.entries(o.teksten)) {
+    if (typeof v !== 'string') return null
+    uit[k] = v
+  }
+
+  return { versie: o.versie, tot: o.tot, teksten: uit }
+}
 export const leesEchtUit = (stdout: string): Echt | null => {
   try {
-    const o = JSON.parse(stdout.trim()) as { codes?: unknown; licentie?: unknown; stand?: { saldo?: unknown; tot?: unknown; n?: unknown } | null } | null
+    const o = JSON.parse(stdout.trim()) as { codes?: unknown; licentie?: unknown; stand?: { saldo?: unknown; tot?: unknown; n?: unknown } | null; teksten?: unknown } | null
     if (!o || !Array.isArray(o.codes)) return null
     const st = o.stand && getal(o.stand.saldo) && typeof o.stand.tot === 'string' && Number.isInteger(o.stand.n) ? { saldo: o.stand.saldo, tot: o.stand.tot, n: o.stand.n as number } : null
+    const t = leesTeksten(o.teksten)
 
-    return { codes: o.codes.filter(isCode), licentie: o.licentie && typeof o.licentie === 'object' ? leesLicentie(JSON.stringify(o.licentie)) : null, ...('stand' in o ? { stand: st } : {}) }
+    return { codes: o.codes.filter(isCode), licentie: o.licentie && typeof o.licentie === 'object' ? leesLicentie(JSON.stringify(o.licentie)) : null, ...('stand' in o ? { stand: st } : {}), ...(t ? { teksten: t } : {}) }
   } catch {
     return null
   }
@@ -318,6 +351,8 @@ export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
   if (ander && t.v === 2 && t.account && t.stand && (t.lokaalAf ?? 0) > 0) apart[t.account] = { n: t.stand.n, lokaalAf: t.lokaalAf ?? 0 }
   const terug = ander ? apart[u.stand.a] : undefined
   delete apart[u.stand.a]
+  // at most APART_MAX accounts: the one kept apart longest goes (see APART_MAX); after `terug`, so the account we return to is never the one dropped
+  for (const k of Object.keys(apart).slice(0, Math.max(0, Object.keys(apart).length - APART_MAX))) delete apart[k]
   // back to an account with something kept apart: the request carried its n, so `verrekend` is of that amount
   const lokaalAf = terug ? (u.vanN === terug.n ? Math.max(0, r6(terug.lokaalAf - u.verrekend)) : terug.lokaalAf) : ander ? 0 : isVanHier ? Math.max(0, r6((t.lokaalAf ?? 0) - u.verrekend)) : (t.lokaalAf ?? 0)
   const { verlopen: _v, apart: _ap, ...rest } = t
@@ -337,6 +372,7 @@ export const naarV2 = (v1: Tegoed, u: StandUit): Tegoed => {
     lokaalAf: 0,
     ...(v1.perDag ? { perDag: v1.perDag } : {}),
     ...(v1.bijladen ? { bijladen: v1.bijladen } : {}),
+    ...(v1.kostOpen ? { kostOpen: v1.kostOpen } : {}),
   }
   const n = pasStandToe(basis, u)
 

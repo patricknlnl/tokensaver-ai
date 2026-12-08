@@ -9,7 +9,9 @@ const argv = process.argv.slice(2);
 const PROEF = argv[0] === '--hidden' && !!argv.shift();           // invisible window, separate throwaway profile
 const BASIS = process.platform === 'win32' ? process.env.LOCALAPPDATA : process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') : path.join(os.homedir(), '.local/share');
 const THUIS = path.join(BASIS, 'LeanBrowser'), MAP = path.join(THUIS, PROEF ? 'hidden' : 'visible');
-{ let open = []; try { open = JSON.parse(fs.readFileSync(path.join(BASIS || '', 'LeanMap', 'open.json'), 'utf8')).open; } catch { } // written by the plugin: what the licence and the credit open
+// The desktop app from the Windows Store gets its own copy of this folder from Windows; a terminal sees the plain one. When the app's copy exists, every surface uses it, so the credit, the settings and the counters are the same in both.
+const pakket = b => { const p = path.join(b, 'Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local'); return process.platform === 'win32' && fs.existsSync(path.join(p, 'LeanMap')) ? p : b; };
+{ let open = []; try { open = (await import('../../../hooks/tegoed.mjs')).openVanMap(path.join(pakket(BASIS || ''), 'LeanMap')); } catch { } // written by the plugin: what the licence and the credit open; counts only with a signed credit or licence beside it
   if (!Array.isArray(open) || !open.includes('browser')) { console.log('tokensaver.ai: the lean browser needs credit (none left, or no licence on this computer). Use another browser tool. Credit: https://api.tokensaver.ai/buy'); process.exit(0); } }
 const EDGE = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/usr/bin/google-chrome', '/usr/bin/microsoft-edge', '/usr/bin/chromium'].find(f => fs.existsSync(f));

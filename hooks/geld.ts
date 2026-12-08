@@ -168,3 +168,21 @@ export const dollar = (n: number, cijfers = 2) => {
   // no minus before an amount that rounds to nought (-$0.00)
   return `${n < 0 && Number(vast) !== 0 ? '-' : ''}$${heel.replace(/\B(?=(\d{3})+$)/g, isEn ? ',' : '.')}${deel ? `${isEn ? '.' : ','}${deel}` : ''}`
 }
+/** A cash book read back caps what it holds open per thread at what the day book's parts (delen-<chat>.json) hold open there
+ * together: a chat from before 0.44.2, or one whose parts file is gone or unreadable, would otherwise book the same tokens left out
+ * again with each request as saved, while the day book does not (G08). The careful side: never more, a cost (below 0) stays. */
+export const kapOpen = (g: Geld, delen: Record<string, { open: Record<string, number> }> | null): Geld => {
+  const som: Record<string, number> = {}
+  for (const d of Object.values(delen ?? {})) for (const [k, n] of Object.entries(d.open)) som[k] = (som[k] ?? 0) + n
+  let isAnders = false
+  const open = Object.fromEntries(
+    Object.entries(g.open).map(([k, n]) => {
+      const m = Math.min(n, Math.max(0, som[k] ?? 0))
+      if (m !== n) isAnders = true
+
+      return [k, m]
+    }),
+  )
+
+  return isAnders ? { ...g, open } : g
+}

@@ -6,14 +6,14 @@ import { DUW, DUW_EN, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwer
 import { codeVan, vensterVan, wensVan } from './opdracht'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
 import { alleenHoofd, DENK_MIN, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
-import { PRIJSDATUM, dollar, erbij, isGeld, kostErbij, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
+import { PRIJSDATUM, dollar, erbij, isGeld, kapOpen, kostErbij, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
 import type { Geld, Verbruik } from './geld'
 import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
 import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
-import { afschrijving, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
+import { afrekening, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
 import type { StandFout, StandUit, Tegoed } from './tegoed'
 import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
@@ -40,6 +40,7 @@ import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
 import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, KOP_TOKENS, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 import { isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
+import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, KETEN_TOOL, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST, UITSLAG_TOOL, UITSLAGEN, ketenDrempel, ketenZin, ketenTekst, leesOplossingen, ontdubbel, letterlijk, metKetenZin, stand as ketenStand } from './keten'
 import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst } from './plak'
 import type { Zin } from './toernooi'
 
@@ -55,10 +56,25 @@ const stand = atom({ plugin: 'tokensaver-ai', key: 'stand' } as const, LEEG, { s
 // Fifteen subagents started together asked them thousands of times at once; the plugin fell behind and their tool calls were aborted.
 let mapNu: string | undefined
 let uitNu: boolean | undefined
+const pakketVan = (lokaal: string) => `${lokaal}/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local`
 const map = async ($: EngineInterface) => {
   if (mapNu !== undefined) return mapNu
   const lokaal = await $.env.get('LOCALAPPDATA')
-  if (lokaal) return (mapNu = lokaal)
+  if (lokaal) {
+    // The desktop app from the Windows Store gets its own copy of this folder from Windows; a terminal sees the plain one. When the
+    // app's copy exists, every surface uses it, so the credit, the settings and the counters are the same in both.
+    const pakket = pakketVan(lokaal)
+    // the same question the hook and the scripts ask (existsSync): is the folder there. Only a sure answer is remembered: when the
+    // question itself failed (busy disk, time-out) the plain folder is used this once and the next call asks again, or this process
+    // would keep its own credit file beside the one the hooks use.
+    const isEr = await $.fs.stat(`${pakket}/LeanMap`).then(
+      s => s.kind === 'dir',
+      no => (/ENOENT$/.test(String((no as Error)?.message ?? '')) ? false : null),
+    )
+    if (isEr === null) return lokaal
+
+    return (mapNu = isEr ? pakket : lokaal)
+  }
   const huis = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')) ?? ''
 
   return (mapNu = `${huis}/.local/share`)
@@ -79,9 +95,8 @@ const kortHash = (s: string) =>
       return h.toString(16).padStart(8, '0')
     })
     .join('')
-let eigenNu: string | undefined
-const eigen = async ($: EngineInterface) => {
-  if (eigenNu !== undefined) return eigenNu
+// The short hash of this process's account (see above), or '' when there is no account.
+const accountId = async ($: EngineInterface): Promise<string> => {
   let uuid: unknown = await $.env.get('CLAUDE_CODE_ACCOUNT_UUID')
   if (typeof uuid !== 'string' || !uuid) {
     try {
@@ -91,8 +106,14 @@ const eigen = async ($: EngineInterface) => {
       uuid = ''
     }
   }
-  if (typeof uuid !== 'string' || !uuid) return (eigenNu = '')
-  const id = kortHash(uuid)
+
+  return typeof uuid === 'string' && uuid ? kortHash(uuid) : ''
+}
+let eigenNu: string | undefined
+const eigen = async ($: EngineInterface) => {
+  if (eigenNu !== undefined) return eigenNu
+  const id = await accountId($)
+  if (!id) return (eigenNu = '')
   const pad = `${await map($)}/LeanMap/eigenaar`
   let wie = ''
   try {
@@ -166,9 +187,10 @@ const laadKas = async ($: EngineInterface): Promise<Geld> => {
     const o: unknown = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/geld-${await chatId($)}.json`))
     if (isGeld(o)) {
       inTotaal = o.usd
-      kas = o
+      // never more open than the day book's parts hold: what they lack would be booked as saved again with every request (G08)
+      kas = kapOpen(o, await beginDelen($))
 
-      return o
+      return kas
     }
   } catch {
     // first time
@@ -199,7 +221,8 @@ const meetTotaal = async ($: EngineInterface) => {
   // the dollars from the day book, as the panel shows them: one source, so both give the same amount; the cash files (t) keep the
   // per-chat rows, and are the fallback before the day book has a day
   const sb = spaarBeeld(voegSpaar(await toonSpaar($), spaar), await vandaag($))
-  const boekUsd = sb.totaal.api + sb.totaal.abo + sb.totaal.onbekend
+  // one definition, in the band and as the panel's main number: what tokensaver's own technique counted live (eigen), never a setting
+  const boekUsd = sb.totaal.eigen.api + sb.totaal.eigen.abo + sb.totaal.eigen.onbekend
   const heeftBoek = sb.sinds !== ''
 
   return { totIn: tot.in, totUit: tot.uit, totBeeld: tot.beeld, totUsd: heeftBoek ? boekUsd : (t?.usd ?? 0) + g.usd - inTotaal - (g.modelUsd ?? 0), sinds: heeftBoek ? sb.sinds : (t?.sinds ?? g.sinds), ...(perAccount ? { perAccount } : {}) }
@@ -282,6 +305,7 @@ const magHier = async ($: EngineInterface, f: Functie) => {
 const uitVoor = async ($: EngineInterface, f: Functie) => (await lees($)) || !(await magHier($, f))
 // Credit bought in advance (tegoed.ts): opens the paid features while there is any; each counted saving takes its share off.
 const tegoedPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed.json`
+const tekstenPad = async ($: EngineInterface) => `${await map($)}/LeanMap/teksten.json`
 const leesTegoedRuw = async ($: EngineInterface) => leesTegoed(await $.fs.read(await tegoedPad($)).catch(() => ''))
 // Every change of the credit file goes through here: the file is read again, changed in one step without waiting for anything, and
 // written at once; the changes of this chat wait for each other. Until 0.61.1 a writer read the file, waited for other things (node,
@@ -315,8 +339,9 @@ let echtNu: { sleutel: string; echt: Echt } | null = null
 const echtVan = async ($: EngineInterface): Promise<{ echt: Echt | null; tekst: string }> => {
   const [tp, lp] = [await tegoedPad($), await licentiePad($)]
   const tekst = await $.fs.read(tp).catch(() => '')
-  const sleutel = `${tekst}\u0000${await $.fs.read(lp).catch(() => '')}`
-  if (sleutel === '\u0000') return { echt: { codes: [], licentie: null }, tekst }
+  // teksten.json (the server's signed texts) sits beside tegoed.json; node reads it itself, but a changed file must not be served from the cache
+  const sleutel = `${tekst}\u0000${await $.fs.read(lp).catch(() => '')}\u0000${await $.fs.read(await tekstenPad($)).catch(() => '')}`
+  if (sleutel === '\u0000\u0000') return { echt: { codes: [], licentie: null }, tekst }
   if (echtNu?.sleutel === sleutel) return { echt: echtNu.echt, tekst }
   const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'alles', tp, lp], { timeoutMs: 20_000 }).catch(() => null)
   const e = r && r.exitCode === 0 ? leesEchtUit(r.stdout) : null
@@ -325,6 +350,17 @@ const echtVan = async ($: EngineInterface): Promise<{ echt: Echt | null; tekst: 
   return { echt: e, tekst }
 }
 const echt = async ($: EngineInterface): Promise<Echt | null> => (await echtVan($)).echt
+/** The server's texts as they count now: the ones node found signed and not yet expired; null otherwise. Never throws. */
+const tekstenHier = async ($: EngineInterface): Promise<Record<string, string> | null> => {
+  try {
+    const t = (await echtVan($)).echt?.teksten
+    if (!t || !(Date.parse(t.tot) > (await $.clock.now()))) return null
+
+    return t.teksten
+  } catch {
+    return null
+  }
+}
 /** Below this much credit the person is told once and the overview shows the buy button. */
 const BIJNA_OP = 0.5
 /** The credit as it counts here: only codes with a good proof, of the file as node checked it. */
@@ -338,9 +374,11 @@ type Geboekt = { voor: number; r: { tegoed: Tegoed; isOp: boolean } }
 const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   const l = await licentie($)
   if (!moetBetalen(l, planVoor(await leesBron($).catch(() => ''), planNu))) return
-  // the amount first: after that nothing is waited for between looking at the credit file and writing it
-  const bedrag = afschrijving(erbij, await leesAbo($), planNu)
-  if (!(bedrag > 0)) return
+  // the abo first: after that nothing is waited for between looking at the credit file and writing it
+  const abo = await leesAbo($)
+  // nothing saved and nothing cost: no need to open the file
+  const los = afrekening(erbij, abo, planNu, 0)
+  if (los.bedrag === 0 && los.kostOpen === 0) return
   const dag = await vandaag($)
   let uit: Geboekt | 'anders' | null = 'anders'
   // node checks the file a moment after it was read here; when another chat wrote it meanwhile, the check is of another file: again
@@ -352,12 +390,16 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
     uit = await opTegoed<Geboekt | 'anders' | null>($, (ruw, tekst) => {
       if (tekst !== gezien.tekst) return { nieuw: null, uit: 'anders' }
       const t = echtTegoed(ruw, e, nu)
-      const r = schrijfAf(t, bedrag, dag)
-      if (r.tegoed === t) return { nieuw: null, uit: null }
+      // costs of an earlier settlement without saving come off this one first (tegoed.ts afrekening); what stays negative is carried on
+      const a = afrekening(erbij, abo, planNu, ruw.kostOpen ?? 0)
+      const open = a.kostOpen > 0 ? { kostOpen: a.kostOpen } : {}
+      const { kostOpen: _k, ...ruwZonder } = ruw
+      const r = schrijfAf(t, a.bedrag, dag)
+      if (r.tegoed === t) return (ruw.kostOpen ?? 0) === a.kostOpen ? { nieuw: null, uit: null } : { nieuw: { ...ruwZonder, ...open }, uit: null }
       // only what was taken off changes: the rest of the file stays as it is (v2: lokaalAf, sent on to the server by stuurAf)
       const af = ruw.v === 2 ? { lokaalAf: r.tegoed.lokaalAf ?? 0 } : { af: r.tegoed.af }
 
-      return { nieuw: { ...ruw, ...af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }, uit: { voor: saldo(t), r } }
+      return { nieuw: { ...ruwZonder, ...open, ...af, opGemeld: r.tegoed.opGemeld, ...(r.tegoed.perDag ? { perDag: r.tegoed.perDag } : {}) }, uit: { voor: saldo(t), r } }
     })
   }
   if (uit === null || uit === 'anders') return
@@ -385,10 +427,43 @@ let standBezig = false
 let verlopenGemeld = false
 let teVeelGemeld = false
 /** Runs hooks/tegoed.mjs with a v2 command and reads its stand line; no answer counts as no connection. */
-const tegoedNode = async ($: EngineInterface, ...args: string[]): Promise<StandUit | StandFout> => {
-  const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, ...args], { timeoutMs: 60_000 }).catch(() => null)
+// An argument may be a list (flattened here): a call that passes $ may not use a spread argument.
+const tegoedNode = async ($: EngineInterface, ...args: (string | string[])[]): Promise<StandUit | StandFout> => {
+  const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, ...args.flat()], { timeoutMs: 60_000 }).catch(() => null)
 
   return leesStandUit(r?.stdout ?? '')
+}
+// The Overview tab's numbers go with the balance check, for the owner's dashboard: numbers and the version only (no names, paths or
+// text), as base64url JSON in one argument (safe on a Windows command line). Whatever fails here, the check goes without them.
+const overzichtArg = async ($: EngineInterface): Promise<string[]> => {
+  try {
+    const sb = spaarBeeld(voegSpaar(await toonSpaar($), spaar), await vandaag($))
+    const som = (v: { api: number; abo: number; onbekend: number }) => v.api + v.abo + v.onbekend
+    const r = (n: number) => Math.round(n * 1e4) / 1e4
+    const v = await eigenVersie($)
+    const per = (x: Record<string, number>, sleutels: readonly string[]) => Object.fromEntries(sleutels.filter(k => (x[k] ?? 0) !== 0).map(k => [k, r(x[k] ?? 0)]))
+    const o = {
+      ...(/^[0-9A-Za-z.-]{1,20}$/.test(v) ? { v } : {}),
+      dag: await vandaag($),
+      te: r(som(sb.totaal.eigen)),
+      ti: r(som(sb.totaal.instelling)),
+      we: r(som(sb.week.eigen)),
+      wi: r(som(sb.week.instelling)),
+      ve: r(som(sb.vandaag.eigen)),
+      tk: Math.round(sb.totaal.tokens),
+      wk: Math.round(sb.week.tokens),
+      d: per(sb.totaal.onderdeel, ONDERDELEN.map(([k]) => k)),
+      g: per(sb.totaal.schatting, [GESCHAT, GESCHAT_MODEL, GESCHAT_ZELF, GESCHAT_FABLE]),
+      gw: per(sb.week.schatting, [GESCHAT, GESCHAT_MODEL, GESCHAT_ZELF, GESCHAT_FABLE]),
+    }
+    const tekst = JSON.stringify(o)
+    if (tekst.length > 1024 || !/^[ -~]*$/.test(tekst)) return []
+
+    // without btoa in this runtime: the same text as hex (it starts with 7b, the brace)
+    return [typeof btoa === 'function' ? btoa(tekst).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '') : [...tekst].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')]
+  } catch {
+    return []
+  }
 }
 /** A new balance into the file as it is now (another chat may have written meanwhile). */
 const neemStand = async ($: EngineInterface, u: StandUit, extra: (t: Tegoed) => Tegoed = x => x) => {
@@ -420,7 +495,7 @@ const haalStand = async ($: EngineInterface) => {
         openWeg()
       }
     }
-    const u = await tegoedNode($, 'tegoedstand', pad, await vandaag($))
+    const u = await tegoedNode($, 'tegoedstand', pad, await vandaag($), await overzichtArg($))
     if ('stand' in u && u.stand !== undefined) {
       const tekst = await $.fs.read(pad).catch(() => '')
       if (leesTegoed(tekst).v === 1) {
@@ -455,7 +530,7 @@ const stuurAf = async ($: EngineInterface, einde = false) => {
   const u = await tegoedNode($, 'af', pad, await vandaag($))
   if (u.stand !== undefined) await neemStand($, u as StandUit)
   else if (einde && (u as StandFout).wacht !== undefined) {
-    const w = await tegoedNode($, 'tegoedstand', pad, await vandaag($))
+    const w = await tegoedNode($, 'tegoedstand', pad, await vandaag($), await overzichtArg($))
     if (w.stand !== undefined) await neemStand($, w as StandUit)
   }
 }
@@ -602,6 +677,26 @@ const boekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/verbruik.
 // the person's own day, not UTC: in the Netherlands the hour after midnight belonged to yesterday
 const dagVan = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 const vandaag = async ($: EngineInterface) => dagVan(await $.clock.now())
+/** What a path's name stands at, for a versioned write: 0 when it is not there, null when that cannot be said now. */
+const versieVan = ($: EngineInterface, pad: string) =>
+  $.fs.stat(pad).then(
+    s => s.version ?? null,
+    no => (/ENOENT$/.test(String((no as Error)?.message ?? '')) ? 0 : null),
+  )
+// A counter file is read, added to and written back. Between the read and the write another chat (or the one-time merge of the old
+// terminal counters) may have written it: a plain write then wipes what that one added. So the version is asked before the read and the
+// write lands only on that version. False: it did not land, and the caller keeps its booking for the next write. When the version
+// cannot be said (null), the write is a plain one, as it always was.
+const schrijfAls = async ($: EngineInterface, pad: string, versie: number | null, tekst: string) => {
+  if (versie === null) {
+    await $.fs.write(pad, tekst)
+
+    return true
+  }
+  const w = (await $.fs.write(pad, tekst, { ifVersion: versie })) as { isSet?: boolean } | undefined
+
+  return w?.isSet !== false
+}
 const leesBoek = async ($: EngineInterface): Promise<Boek> => {
   try {
     const j: unknown = JSON.parse(await $.fs.read(await boekPad($)))
@@ -616,7 +711,11 @@ const bewaarBoek = async ($: EngineInterface) => {
   const erbij = teller
   teller = leegBoek()
   tellerVuil = false
-  await $.fs.write(await boekPad($), JSON.stringify(voegSamen(await leesBoek($), erbij)))
+  const pad = await boekPad($)
+  const v = await versieVan($, pad)
+  if (await schrijfAls($, pad, v, JSON.stringify(voegSamen(await leesBoek($), erbij)))) return
+  teller = voegSamen(erbij, teller)
+  tellerVuil = true
 }
 // Subscription or API: the kind of login says it, and only a subscription reports limit windows. Asked once per chat.
 let bronNu: Bron | null = null
@@ -685,11 +784,16 @@ const leesBesteedUit = async ($: EngineInterface) => {
 }
 const leesEenControle = async ($: EngineInterface) => {
   try {
-    return (await $.fs.read(`${await map($)}/LeanMap/eencontrole`)).trim() === '1' && (await magHier($, 'eencontrole'))
+    const c = (await $.fs.read(`${await map($)}/LeanMap/eencontrole`)).trim()
+    return (c === '1' || c === 'auto') && (await magHier($, 'eencontrole')) ? c : ''
   } catch {
-    return false
+    return ''
   }
 }
+// De keten (keten.ts), bèta: alleen aan als LeanMap/keten een drempel bevat (zuinig, gewoon, altijd; 1 = gewoon) en de plugin zelf aan staat.
+// Uit (''): geen instructie en geen gereedschap.
+const leesKetenDrempel = async ($: EngineInterface) => ((await lees($)) ? '' : ketenDrempel(await $.fs.read(`${await map($)}/LeanMap/keten`).catch(() => '')))
+const leesKeten = async ($: EngineInterface) => (await leesKetenDrempel($)) !== ''
 // The tournament sentence (toernooi.ts): at the end of the main chat's system prompt while it thinks at level max.
 // LeanMap/toernooizin holds "0" when the person put it off; anything else, or no file, is on.
 const leesToernooi = async ($: EngineInterface) => zinGekozen(await $.fs.read(`${await map($)}/LeanMap/toernooizin`).catch(() => ''))
@@ -743,7 +847,11 @@ const bewaarSchade = async ($: EngineInterface) => {
   const erbij = schade
   schade = leegSchade()
   schadeVuil = false
-  await $.fs.write(await schadePad($), JSON.stringify(voegSchade(await leesSchade($), erbij)))
+  const pad = await schadePad($)
+  const v = await versieVan($, pad)
+  if (await schrijfAls($, pad, v, JSON.stringify(voegSchade(await leesSchade($), erbij)))) return
+  schade = voegSchade(erbij, schade)
+  schadeVuil = true
 }
 const telSchade = async ($: EngineInterface, onderdeel: string, n: number, terug: number) => {
   schade = boekSchade(schade, await vandaag($), onderdeel, n, terug)
@@ -948,16 +1056,154 @@ const bewaarSpaar = async ($: EngineInterface) => {
   const erbij = spaar
   spaar = leegSpaar()
   spaarVuil = false
+  const pad = await spaarPad($)
+  const v = await versieVan($, pad)
   const oud = await leesSpaar($)
-  if (!oud) {
+  // not read whole, or written by another chat since the read: the booking stays here and goes with the next write
+  if (!oud || !(await schrijfAls($, pad, v, JSON.stringify(voegSpaar(oud, erbij))))) {
     spaar = voegSpaar(erbij, spaar)
     spaarVuil = true
 
     return
   }
-  await $.fs.write(await spaarPad($), JSON.stringify(voegSpaar(oud, erbij)))
   await boekTegoed($, erbij).catch(() => undefined)
   await bijlaadZoNodig($).catch(() => undefined)
+}
+// Terminal chats wrote their counters to the plain LeanMap folder before the Store app's copy was used. Those counters are added once into
+// the package copy, by voegOudeMapSamen below. Nothing in the plain folder is changed.
+let samenKlaar = false
+// After a read that failed: is the file not there (true), or there but busy or broken (false)? Asked with stat, as map does: its
+// answer for a missing path is documented (` failed: ENOENT` last); what a failed read says is not. A stat that fails otherwise: not missing.
+const isWeg = ($: EngineInterface, pad: string) =>
+  $.fs.stat(pad).then(
+    () => false,
+    no => /ENOENT$/.test(String((no as Error)?.message ?? '')),
+  )
+const leesBoekTekst = <B,>(t: string, geldig: (o: unknown) => B | null): B | null => {
+  try {
+    return geldig(JSON.parse(t))
+  } catch {
+    return null
+  }
+}
+// One source file, merged into its target once. The marker file in the package folder is the guard. Its states: missing (never tried),
+// 'opnieuw' (source or target could not be read whole: try again), 'bezig <ms>-<random>' (a chat claimed it and has not written the
+// target yet), 'schrijft' (the target is being written), 'klaar'. The claim is a versioned write: of two chats starting together one
+// alone gets it (a plain write and reading it back let both through). A 'bezig' older than ten minutes is of a chat that stopped before
+// it wrote anything, and is taken over; a 'schrijft' that stays is never tried again, because the sum may already be in the target.
+// Returns true when the source is done.
+const BEZIG_OUD = 10 * 60_000
+const samenEen = async <B,>(
+  $: EngineInterface,
+  p: { wat: 'bespaard' | 'schade' | 'verbruik'; bron: string; doel: string; merk: string; geldig: (o: unknown) => B | null; leeg: () => B; voeg: (a: B, b: B) => B },
+): Promise<boolean> => {
+  const mv = await versieVan($, p.merk)
+  if (mv === null) return false
+  const nu = mv === 0 ? '' : await $.fs.read(p.merk).catch(() => null)
+  if (nu === null) return false
+  if (nu === 'klaar') return true
+  const sinds = /^bezig (\d+)-/.exec(nu)
+  const isOud = sinds !== null && (await $.clock.now()) - Number(sinds[1]) > BEZIG_OUD
+  if (mv !== 0 && nu !== 'opnieuw' && !isOud) return false
+  const claim = await $.fs.write(p.merk, `bezig ${await $.clock.now()}-${Math.random()}`, { ifVersion: mv })
+  if (!claim.isSet) return false
+  const nieuw = async (uit: 'opnieuw' | 'geen' | 'klaar') => {
+    await $.fs.write(p.merk, uit === 'geen' ? 'klaar' : uit)
+    await logRegel($, { k: 'samen', wat: p.wat, uit })
+
+    return uit !== 'opnieuw'
+  }
+  let bron: string
+  try {
+    bron = await $.fs.read(p.bron)
+  } catch {
+    return nieuw((await isWeg($, p.bron)) ? 'geen' : 'opnieuw')
+  }
+  const erbij = leesBoekTekst(bron, p.geldig)
+  if (!erbij) return nieuw('opnieuw')
+  // the target as it stands now; it is written only if it still stands so, or a booking another chat made meanwhile would be written over
+  const dv = await versieVan($, p.doel)
+  if (dv === null) return nieuw('opnieuw')
+  const oud = dv === 0 ? p.leeg() : leesBoekTekst(await $.fs.read(p.doel).catch(() => ''), p.geldig)
+  if (!oud) return nieuw('opnieuw')
+  await $.fs.write(p.merk, 'schrijft')
+  const w = await $.fs.write(p.doel, JSON.stringify(p.voeg(oud, erbij)), { ifVersion: dv })
+
+  return nieuw(w.isSet ? 'klaar' : 'opnieuw')
+}
+// Runs at most once per process, once every source is done. Any error is swallowed: the next start tries again, the markers keep it from counting twice.
+const voegOudeMapSamen = async ($: EngineInterface): Promise<void> => {
+  if (samenKlaar) return
+  try {
+    const lokaal = await $.env.get('LOCALAPPDATA')
+    if (!lokaal || (await map($)) !== pakketVan(lokaal)) return
+    const pak = `${pakketVan(lokaal)}/LeanMap`
+    const plat = `${lokaal}/LeanMap`
+    // Windows shows the package's own files under the plain path too when this process runs inside the Store app. Then both folders are one
+    // copy and a merge would count every counter twice: write a fresh value to the package, read it back under the plain path, and stop when it matches.
+    // The probe has a name of its own (another chat starting now would write over a shared one) and is taken away again. A read that
+    // failed for another reason than "not there" says nothing: then nothing is merged and the next start asks again.
+    const proef = `${await $.clock.now()}-${Math.random()}`
+    const naam = `samen-proef-${proef}`
+    await $.fs.write(`${pak}/${naam}`, proef)
+    const terug = await $.fs.read(`${plat}/${naam}`).catch(async () => ((await isWeg($, `${plat}/${naam}`)) ? '' : null))
+    await $.fs.remove(`${pak}/${naam}`).catch(() => undefined)
+    if (terug === null) return
+    if (terug === proef) {
+      samenKlaar = true
+
+      return
+    }
+    // The plain folder's per-account files: the suffix the plain folder gives this account, from the plain eigenaar (read only, never written).
+    // Busy is not known to be this account's, so nothing is merged then.
+    const id = await accountId($)
+    let bronAchter = ''
+    if (id) {
+      const wie = await $.fs.read(`${plat}/eigenaar`).then(
+        t => t.trim(),
+        async () => ((await isWeg($, `${plat}/eigenaar`)) ? '' : null),
+      )
+      if (wie === null) return
+      if (/^[0-9a-f]{16}$/.test(wie) && wie !== id) bronAchter = `-a${id}`
+    }
+    // The package's own suffix, as eigen gives it. When eigenaar is busy, eigen leaves eigenNu unset: no marker is written, and the next start tries again.
+    const doelAchter = await eigen($)
+    if (eigenNu === undefined) return
+    // the marker is named after the source's account: '' (the file without suffix) is 'geen'
+    const merk = bronAchter ? bronAchter.slice(2) : 'geen'
+    const alles = [
+      await samenEen($, {
+        wat: 'bespaard',
+        bron: `${plat}/bespaard${bronAchter}.json`,
+        doel: `${pak}/bespaard${doelAchter}.json`,
+        merk: `${pak}/samen-bespaard-${merk}`,
+        geldig: schoonSpaar,
+        leeg: leegSpaar,
+        voeg: voegSpaar,
+      }).catch(() => false),
+      await samenEen($, {
+        wat: 'schade',
+        bron: `${plat}/schade${bronAchter}.json`,
+        doel: `${pak}/schade${doelAchter}.json`,
+        merk: `${pak}/samen-schade-${merk}`,
+        geldig: o => (isSchade(o) ? o : null),
+        leeg: leegSchade,
+        voeg: voegSchade,
+      }).catch(() => false),
+      await samenEen($, {
+        wat: 'verbruik',
+        bron: `${plat}/verbruik.json`,
+        doel: `${pak}/verbruik.json`,
+        merk: `${pak}/samen-verbruik`,
+        geldig: o => (isBoek(o) ? o : null),
+        leeg: leegBoek,
+        voeg: voegSamen,
+      }).catch(() => false),
+    ]
+    if (alles.every(Boolean)) samenKlaar = true
+  } catch {
+    // never reaches the chat: the next start tries again
+  }
 }
 // The subscription: its price and how many dollars of API value make one percent of the weekly limit (LeanMap/abo.json).
 const aboPad = async ($: EngineInterface) => `${await map($)}/LeanMap/abo.json`
@@ -1467,6 +1713,48 @@ const beeldLog = ($: EngineInterface, regel: Record<string, unknown>) => {
 
   return beeldRij
 }
+// De keten (bèta): elke keer een regel in LeanMap/keten.jsonl (gelezen, fout, uitslag) en in het logboek. Alleen om achteraf te zien wat
+// het opleverde; geen bedrag, en nergens meegeteld in de besparing.
+let ketenRij: Promise<unknown> = Promise.resolve()
+const ketenLog = ($: EngineInterface, regel: Record<string, unknown>) => {
+  void logRegel($, { k: 'keten', wat: logSoort(regel.k, 20), ...schoon(regel) })
+  ketenRij = ketenRij
+    .then(async () => {
+      const pad = `${await map($)}/LeanMap/keten.jsonl`
+      const oud = await $.fs.read(pad).catch(() => '')
+      const kort = oud.length > 1e6 ? oud.slice(oud.indexOf('\n', oud.length - 5e5) + 1) : oud
+      await $.fs.write(pad, `${kort}${JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), chat: (await chatId($).catch(() => '')).slice(0, 8), ...regel })}\n`)
+    })
+    .catch(() => undefined)
+
+  return ketenRij
+}
+// Test phase of the chain: what keten-rapport.mjs needs to say whether it worked in a chat: the start (threshold, version, loaded from the
+// source folder or from an installed copy), the instruction put in the prompt, each subagent started and done. Numbers and kinds only, no
+// content and no paths; nothing here counts as a saving. Nothing here throws.
+const ketenZinGelogd = new Set<string>()
+const ketenHulp = new Set<string>()
+const ketenStart = async ($: EngineInterface, drempel: string) => {
+  try {
+    const root = String($.plugin.root ?? '').replace(/\\/g, '/')
+    const versie = await $.fs
+      .read(`${root}/.claude-plugin/plugin.json`)
+      .then(t => String((JSON.parse(t) as { version?: unknown }).version ?? ''), () => '')
+    await ketenLog($, { k: 'start', drempel, versie: logSoort(versie, 20), bron: /\/(?:plugins\/cache|\.claude\/tokensaver\.ai)(?:\/|$)/.test(root) ? 'uitgave' : 'map' })
+  } catch {
+    // the log never stands in the way of the session
+  }
+}
+const ketenZinLog = async ($: EngineInterface, drempel: string, tekens: number) => {
+  try {
+    const sleutel = `${await chatId($).catch(() => '')}|${drempel}`
+    if (ketenZinGelogd.has(sleutel)) return
+    ketenZinGelogd.add(sleutel)
+    await ketenLog($, { k: 'zin', drempel, tekens })
+  } catch {
+    // the log never stands in the way of the prompt
+  }
+}
 // The log book (logboek.ts): a line for every request, tool call, compaction, subagent start, turn, request of the plugin's own and
 // change of a setting, in LeanMap/logboek/<day>-<chat>-<part>.jsonl. Numbers and kinds only. Kept in memory and written at the end of
 // each turn of the main chat, every 10 seconds and when the session ends; `node logboek-rapport.mjs` reads it.
@@ -1606,6 +1894,9 @@ const keekTerug = async ($: EngineInterface, naam: string) => {
   bewaard.set(naam, true)
   await telSchade($, 'kort', 0, 1)
 }
+
+// MCP tools whose answer is used letter by letter in a next call: never as an image.
+const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javascript|form_input|navigate|click|list|search|query|status|create|update|delete|write|publish|edit/i
 
   // Long output that was not shortened, as one image of the text (beeld.ts says when). null: give the text as it is.
   const uitvoerBeeld = async ($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean) => {
@@ -1989,10 +2280,21 @@ export const register: Register = on => {
     const r = await next(e)
     try {
       if (Array.isArray(e.traits) && e.traits.includes('bare')) return r
-      const z = await zinNu($)
+      const t = await tekstenHier($)
+      let z = await zinNu($)
+      // on, but the server's text for it is not here: off for this message, and the log says why
+      if (z.aan && typeof t?.toernooi !== 'string') z = { aan: false, denk: z.denk, bron: 'tekst' }
       logZin($, z)
+      const met = z.aan && typeof t?.toernooi === 'string' ? { ...r, sections: metZin(r.sections, t.toernooi) } : r
 
-      return z.aan ? { ...r, sections: metZin(r.sections) } : r
+      const drempel = await leesKetenDrempel($)
+
+      if (!drempel) return met
+      const kz = ketenZin(drempel, t)
+      if (!kz) return met
+      void ketenZinLog($, drempel, kz.length)
+
+      return { ...met, sections: metKetenZin(met.sections, kz) }
     } catch {
       return r
     }
@@ -2135,8 +2437,10 @@ export const register: Register = on => {
       if (ms > 0) await $.clock.sleep(ms, { signal: next.signal })
       if (!lager) {
         const r = await next(e)
-        // the AI itself asked a cheaper model than the main chat's while handing work off is on: an estimate in the day book
-        if (r.agentId && e.model && e.parentModel && trap(e.model) > 0 && trap(e.model) < trap(e.parentModel) && (await leesBesteedUit($)) !== '') zelfLager.set(r.agentId, e.parentModel)
+        // the AI itself asked a cheaper model than the main chat's while handing work off is on: an estimate in the day book.
+        // Not while the chain is on: then the cheap model is the chain's doing, and that is never a gain of the plugin.
+        if (r.agentId && e.model && e.parentModel && trap(e.model) > 0 && trap(e.model) < trap(e.parentModel) && (await leesBesteedUit($)) !== '' && !(await leesKeten($)))
+          zelfLager.set(r.agentId, e.parentModel)
 
         return r
       }
@@ -2166,6 +2470,19 @@ export const register: Register = on => {
           ...(e.background ? { achtergrond: 1 } : {}),
           ...(wacht > 0 ? { wacht } : {}),
         })
+      // the chain's own log, while the chain is on: which subagents it started, on which model
+      if (gestart.agentId && (await leesKeten($))) {
+        ketenHulp.add(gestart.agentId)
+        void ketenLog($, {
+          k: 'hulp',
+          d: draadNaam(gestart.agentId),
+          m: logSoort(gestart.model),
+          gevraagd: e.model ? logSoort(e.model) : '',
+          type: logSoort(e.subagentType),
+          brief: typeof e.prompt === 'string' ? e.prompt.length : 0,
+          ...(e.background ? { achtergrond: 1 } : {}),
+        })
+      }
     } catch {
       // the log book never stands in the way of the subagent
     }
@@ -2299,6 +2616,39 @@ export const register: Register = on => {
       return { result: { ...o, stdout: t }, ...(ran.context ? { context: ran.context } : {}) }
     }).catch(($, e, next) => next(e))
 
+  // The long text answer of another MCP server's tool (the text of a web page, a document from a connector) as one image, like long
+  // command output: same rules, same counting (uitvoerBeeld). Only an MCP tool: for a built-in tool that has run (WebFetch, WebSearch,
+  // Agent) the engine reads `result`, which has no place for an image. Not the plugin's own tools, not on an error, not when the answer
+  // is not plain text, and not for tools whose answer is used letter by letter in the next call (element refs to click, ids from a
+  // list or a search): a misread there acts on the wrong thing. The text is kept in LeanMap/uit for an exact read.
+  on('tool.run', async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      const tool = String((e as { tool?: unknown }).tool ?? '')
+      if (!tool.startsWith('mcp__') || tool.startsWith('mcp__tokensaver-ai__') || MCP_LETTERLIJK.test(tool.replace(/^mcp__.*?__/, ''))) return ran
+      const r = ran as { deny?: string; isError?: boolean; text?: unknown; content?: unknown; context?: readonly string[] }
+      const s = typeof r.text === 'string' ? r.text : ''
+      if (r.deny !== undefined || r.isError || r.content !== undefined || s.length < 1500 || /data:image\/|\[image\]/i.test(s.slice(0, 2000)) || (await lees($))) return ran
+      const i = e as unknown as { agentId?: string; tool_use_id?: string }
+      const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40)
+      if (!naam) return ran
+      const pad = `${(await map($)).replaceAll('\\', '/')}/LeanMap/uit/${naam}.txt`
+      const beeld = await uitvoerBeeld($, { agentId: i.agentId, tool_use_id: naam }, { stdout: s, stderr: '' }, s, pad, true).catch(() => null)
+      if (!beeld) return ran
+      void logRegel($, { k: 'mcpbeeld', d: draadNaam(i.agentId), tool: logSoort(tool.replace(/^mcp__/, ''), 60), tekens: s.length })
+
+      return {
+        ...ran,
+        content: [
+          { type: 'text', text: `[tokensaver.ai: the answer of this tool is the image below; a character may be misread. The exact text: Read ${pad} with offset and limit.]` },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: beeld.stdout.replace(/^data:image\/png;base64,/, '') } },
+        ],
+      } as never
+    } catch {
+      return ran
+    }
+  }).catch(($, e, next) => next(e))
+
   // Enforced: a Read of a whole text or code file is answered with images of it (beeld.ts says when not, and in which letters).
   // Whatever goes wrong or does not pay, Read itself answers. At most two drawings at a time: a row of subagents that all read
   // at once must not start a row of Pythons.
@@ -2379,7 +2729,7 @@ export const register: Register = on => {
     const stand = beeldStand(hoofdModelNu, i.agentId !== undefined, hulpModel.get(i.agentId ?? ''))
     const eerste = typeof i.offset === 'number' && i.offset >= 1 ? Math.floor(i.offset) : 1
     const aantal = typeof i.limit === 'number' && i.limit >= 1 ? Math.floor(i.limit) : 400
-    const naam = i.tool_use_id.replace(/[^\w-]/g, '').slice(-40)
+    const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40) || `t${start}`
     const r = await $.process.run(
       ['python', `${$.plugin.root}/hooks/beeld.py`, i.path, String(eerste), String(aantal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, naam],
       { timeoutMs: 30_000 },
@@ -2423,6 +2773,86 @@ export const register: Register = on => {
     return { result: kop, content: [{ type: 'text', text: kop }, ...beelden] } as never
   })
 
+  // keten: begin. De keten (bèta): het werk van schrijvers als één dicht beeld. Telt nergens mee in de besparing of de afrekening:
+  // alleen een regel in LeanMap/keten.jsonl en het logboek (audit B57 bewaakt dat hier geen telBeeld of boek staat).
+  on('tool.run', { tool: KETEN_TOOL }, async ($, e) => {
+    const i = e as unknown as { oplossingen?: unknown; toetsen?: unknown; tool_use_id: string }
+    if (!(await leesKeten($))) return { deny: 'The chain (keten) is off. Read the work with Read.' }
+    const lijst = leesOplossingen(i.oplossingen)
+    if (lijst.length === 0) return { deny: 'oplossingen is missing: give a list of { naam, pad }.' }
+    const start = await $.clock.now().catch(() => 0)
+    const delen: { naam: string; tekst: string }[] = []
+    for (const o of lijst) {
+      // een bestand, anders een map met git: de diff tegen HEAD en de nieuwe bestanden erachter
+      const bestand = await $.fs.read(o.pad).catch(() => null)
+      if (typeof bestand === 'string') {
+        delen.push({ naam: o.naam, tekst: bestand })
+        continue
+      }
+      const diff = await $.process.run(['git', '-C', o.pad, '-c', 'core.quotePath=false', 'diff', 'HEAD', '--', '.'], { timeoutMs: 20_000 }).catch(() => null)
+      if (!diff || diff.exitCode !== 0) return { deny: `${o.pad} is no file and no folder with git.` }
+      let tekst = diff.stdout
+      const nieuw = await $.process.run(['git', '-C', o.pad, '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard'], { timeoutMs: 20_000 }).catch(() => null)
+      for (const f of (nieuw?.stdout ?? '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 20)) {
+        const t = await $.fs.read(`${o.pad.replace(/[\\/]+$/, '')}/${f}`).catch(() => '')
+        tekst += `\n+++ nieuw bestand ${f}\n${t.split('\n').map(r => `+${r}`).join('\n')}\n`
+      }
+      delen.push({ naam: o.naam, tekst: tekst || '(geen wijzigingen)' })
+    }
+    const uniek = ontdubbel(delen)
+    const samen = ketenTekst(uniek)
+    const regels = samen.split('\n').length
+    const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40) || `t${start}`
+    const m = (await map($)).replaceAll('\\', '/')
+    const pad = `${m}/LeanMap/keten-${naam}.txt`
+    await $.fs.write(pad, samen)
+    const r = await $.process.run(['python', `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(regels), 'dicht', `${m}/LeanMap/beeld-uit`, `keten-${naam}`], { timeoutMs: 60_000 })
+    const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
+    const ms = (await $.clock.now().catch(() => 0)) - start
+    const isToetsen = i.toetsen === true
+    const basis = { stand: ketenStand(lijst.length), n: lijst.length, uniek: uniek.length, toetsen: isToetsen }
+    if (!u) {
+      void ketenLog($, { k: 'fout', ...basis, ms, exit: r.exitCode })
+
+      return { deny: `No image could be made (${(r.stderr || r.stdout).trim().slice(-200) || 'python or Pillow missing'}). Read ${pad} with Read.` }
+    }
+    const lijstTekst = isToetsen ? '' : letterlijk(samen)
+    const tekstTokens = Math.ceil(samen.length / TEKENS_PER_TOKEN)
+    await ketenLog($, {
+      k: 'gelezen',
+      ...basis,
+      tekens: samen.length,
+      tekst: tekstTokens,
+      tokens: u.tokens,
+      lijst: lijstTekst.length,
+      lijstTokens: Math.ceil(lijstTekst.length / TEKENS_PER_TOKEN),
+      paginas: u.paginas.length,
+      volgende: u.volgende,
+      ms,
+    })
+    const beelden: { type: string; [veld: string]: unknown }[] = []
+    for (const p of u.paginas) {
+      const b = (await $.fs.read(p, { as: 'bytes' })) as { base64: string }
+      beelden.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.base64 } })
+    }
+    const kopTekst =
+      `${beeldKop(pad, 1, u)} ${lijst.length} solution${lijst.length > 1 ? 's' : ''}${uniek.length < lijst.length ? ` (${uniek.length} different; equal ones shown once)` : ''}, each under a header "===== OPLOSSING n: naam =====".` +
+      (isToetsen ? ' Tests check the work: small misreadings are caught there.' : ' No tests: the exact numbers, strings and signs per line of the image follow as text; trust those over the image.') +
+      ' Afterwards report with keten_uitslag.'
+
+    return { result: kopTekst, content: [{ type: 'text', text: kopTekst }, ...beelden, ...(lijstTekst ? [{ type: 'text', text: `Exact, per line:\n${lijstTekst}` }] : [])] } as never
+  })
+  on('tool.run', { tool: UITSLAG_TOOL }, async ($, e) => {
+    const i = e as unknown as { gekozen?: unknown; uitslag?: unknown; reden?: unknown }
+    if (!(await leesKeten($))) return { deny: 'The chain (keten) is off.' }
+    if (typeof i.uitslag !== 'string' || !UITSLAGEN.has(i.uitslag)) return { deny: 'uitslag must be akkoord, verbeterd or afgekeurd.' }
+    const gekozen = typeof i.gekozen === 'number' && i.gekozen >= 0 ? Math.floor(i.gekozen) : 0
+    await ketenLog($, { k: 'uitslag', uitslag: i.uitslag, gekozen, reden: typeof i.reden === 'string' ? i.reden.slice(0, 200) : '' })
+
+    return { result: 'Noted.' } as never
+  })
+  // keten: eind
+
   // The classic SessionStart can come before session.start, and kaart-hook.mjs (a settings hook, beneath the modules in that chain) reads
   // LeanMap/open.json then: on the very first chat on a computer the file was not there yet and the map stayed shut for that chat's start.
   // Writing it here, before the hooks beneath run, puts it there in time. Nothing else changes: no file still means the technique stays shut.
@@ -2438,6 +2868,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await leesTaal($).catch(() => undefined)
     await openHier($).catch(() => undefined) // LeanMap/open.json first: kaart-hook.mjs reads it at the start of the session
+    await voegOudeMapSamen($).catch(() => undefined)
     await $.command.register({
       name: 'tokensaver',
       description: tr('tokensaver.ai aan of uit', 'tokensaver.ai on or off'),
@@ -2450,6 +2881,12 @@ export const register: Register = on => {
     beeldAanNu = await leesBeeld($)
     const beeldTool = beeldAanNu && !(await isVanzelfUit($, 'beeld'))
     if (beeldTool) await $.tool.register({ name: BEELD_NAAM, description: BEELD_TEKST, inputSchema: BEELD_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
+    const ketenAan = await leesKetenDrempel($)
+    if (ketenAan) {
+      void ketenStart($, ketenAan)
+      await $.tool.register({ name: KETEN_NAAM, description: KETEN_TEKST, inputSchema: KETEN_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
+      await $.tool.register({ name: UITSLAG_NAAM, description: UITSLAG_TEKST, inputSchema: UITSLAG_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
+    }
     const nu = await leesVers($)
     void zetVenster($).catch(() => undefined) // not awaited: the start of a session does not wait for it; off puts back the window there was
     await update($, uit, () => nu)
@@ -2684,6 +3121,8 @@ export const register: Register = on => {
     try {
       const b = e.agentId ? null : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown ?? null, () => null)
       await logRegel($, beurtRegel({ draad: draadNaam(e.agentId), ms: e.durationMs, reden: e.reason, verzoeken: (stappen.get(e.agentId ?? '') ?? 0) - (beurtBegin.get(e.agentId ?? '') ?? 0), b }))
+      if (e.agentId && ketenHulp.has(e.agentId))
+        void ketenLog($, { k: 'hulpklaar', d: draadNaam(e.agentId), ms: Math.round(e.durationMs ?? 0), reden: logSoort(e.reason, 30), verzoeken: (stappen.get(e.agentId) ?? 0) - (beurtBegin.get(e.agentId) ?? 0) })
     } catch {
       // the log book never stands in the way of the answer
     }
@@ -2717,9 +3156,13 @@ export const register: Register = on => {
     const { Box, Button, Text } = $.ui.resolve(e)
 
     return (
-      <Box gap={1} alignItems="center">
-        <Text color={isUit ? 'inactive' : 'success'}>●</Text>
-        <Text bold>tokensaver.ai</Text>
+      // In a narrow terminal the row was squeezed: the name broke into three lines and the texts ran through each other. Now the
+      // name stays whole and what does not fit goes to the next line.
+      <Box gap={1} alignItems="center" flexWrap="wrap">
+        <Box gap={1} flexShrink={0}>
+          <Text color={isUit ? 'inactive' : 'success'}>●</Text>
+          <Text bold>tokensaver.ai</Text>
+        </Box>
         <Text dimColor>{balk(isUit, x)}</Text>
         <Button
           key="wissel"
@@ -2753,6 +3196,10 @@ export const register: Register = on => {
     const isEenControle = await leesEenControle($)
     const isToernooi = (await leesToernooi($)) && (await magHier($, 'toernooi'))
     const beeldNu = await leesBeeldKeuze($)
+    const ketenNu = ketenDrempel(await $.fs.read(`${await map($)}/LeanMap/keten`).catch(() => ''))
+    const tekstenNu = await tekstenHier($).catch(() => null)
+    const wachtKeten = !!ketenNu && !ketenZin(ketenNu, tekstenNu)
+    const wachtToernooi = isToernooi && typeof tekstenNu?.toernooi !== 'string'
     const magBeeld = await magHier($, 'beeld')
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
     const nu = { hulpmodel: (await leesGrens($)) as '' | 'opus' | 'sonnet', hulpdenken: (await leesDenk($)) as '' | 'medium' | 'low' }
@@ -2871,14 +3318,12 @@ export const register: Register = on => {
       // the API value first, as the per-request comparison is in API prices too; the subscription share only beside it
       return [dollar(alles), [tr('API-waarde', 'API value'), v.abo > 0 ? weekDeel(v.abo) : ''].filter(Boolean).join(' · ')]
     }
-    // a total in the measure of the big amount, with the part of the same days that tokensaver and the settings counted beside it
-    const totaalDelen = (v: number, vak: Tijdvak): [string, string] => {
-      if (Math.abs(v) < 0.005) return ['–', '']
-      if (v < 0) return [dollar(v), tr('duurder per verzoek dan vóór de plugin', 'more per request than before the plugin')]
-      const geteld = som(plus(vak.eigen, vak.instelling))
-      const naast = geteld < 0.005 ? '' : geteld <= v ? tr(`waarvan ${dollar(geteld)} live geteld`, `of which ${dollar(geteld)} counted live`) : tr(`live geteld ${dollar(geteld)}`, `counted live ${dollar(geteld)}`)
+    // a period: the live count of tokensaver's technique (the main measure), with the per-request comparison of the very same days beside it
+    const periode = (vak: Tijdvak, vergelijk: number | null): [string, string] => {
+      const geteld = som(vak.eigen)
+      const naast = vergelijk === null || Math.abs(vergelijk) < 0.005 ? '' : tr(`vergelijking per verzoek, zelfde dagen: ${dollar(vergelijk)}`, `per-request comparison, same days: ${dollar(vergelijk)}`)
 
-      return [dollar(v), naast]
+      return [Math.abs(geteld) < 0.005 ? '–' : dollar(geteld), naast]
     }
     // the savings card's rows: what is counted live, what is calculated afterwards, and with the per-request comparison what is left;
     // each row says which of the three it is, in words that need no explanation
@@ -2976,8 +3421,9 @@ export const register: Register = on => {
     ] as const
     const kop = (
       <Box flexDirection="column">
-        <Box justifyContent="space-between">
-          <Box gap={1}>
+        {/* narrow pane: the name and the version each stay whole, the version goes to the next line when it does not fit */}
+        <Box justifyContent="space-between" flexWrap="wrap" columnGap={1}>
+          <Box gap={1} flexShrink={0}>
             <Text color={isUit ? 'inactive' : 'success'}>●</Text>
             <Text bold>tokensaver.ai</Text>
             <Text dimColor>{isUit ? tr('staat uit', 'is off') : tr('staat aan', 'is on')}</Text>
@@ -3006,7 +3452,7 @@ export const register: Register = on => {
             </Box>
           </Box>
         )}
-        <Box marginTop={1} gap={1}>
+        <Box marginTop={1} columnGap={1} flexWrap="wrap">
           {TABS.map(([t, l]) => (
             <Button key={`tab-${t}`} {...optie(p.tab === t, l)} onPress={async () => void (await update($, paneel, q => ({ ...q, tab: t })))} />
           ))}
@@ -3296,17 +3742,45 @@ export const register: Register = on => {
             'uitbesteden',
           )}
           {kaartje(
-            tr(`Eén controle per bouw: ${isUit ? 'uit (tokensaver staat uit)' : isEenControle ? 'aan' : 'uit'}`, `One review per build: ${isUit ? 'off (tokensaver is off)' : isEenControle ? 'on' : 'off'}`),
+            tr(
+              `Keten (bèta): ${isUit ? 'uit (tokensaver staat uit)' : ketenNu || 'uit'}`,
+              `Chain (beta): ${isUit ? 'off (tokensaver is off)' : ketenNu ? { zuinig: 'sparing', gewoon: 'normal', altijd: 'always', auto: 'auto' }[ketenNu] : 'off'}`,
+            ),
             <Box flexDirection="column">
               <Box>
-                <Button key="eencontrole-aan" {...optie(isEenControle, tr('aan', 'on'))} onPress={() => schrijf('eencontrole', '1')} />
+                <Button key="keten-uit" {...optie(!ketenNu, tr('uit', 'off'))} onPress={() => schrijf('keten', '0')} />
+                <Button key="keten-zuinig" {...optie(ketenNu === 'zuinig', tr('zuinig', 'sparing'))} onPress={() => schrijf('keten', 'zuinig')} />
+                <Button key="keten-gewoon" {...optie(ketenNu === 'gewoon', tr('gewoon', 'normal'))} onPress={() => schrijf('keten', 'gewoon')} />
+                <Button key="keten-altijd" {...optie(ketenNu === 'altijd', tr('altijd', 'always'))} onPress={() => schrijf('keten', 'altijd')} />
+              </Box>
+              <Box>
+                <Button key="keten-auto" {...optie(ketenNu === 'auto', 'auto')} onPress={() => schrijf('keten', 'auto')} />
+              </Box>
+            </Box>,
+            <Box flexDirection="column">
+            <Text dimColor>
+              {tr(
+                'Bèta. Het hoofdmodel leest, kiest en keurt; goedkope Haiku-hulpagents schrijven. Vier doen tegelijk het voorwerk en een toets, het hoofdmodel kiest op één beeld, daarna bouwen ze in delen tegelijk tot de toets goed is. Het hoofdmodel keurt alleen wat fout blijft. Zuinig: alleen werk met meerdere bestanden of veel eisen. Gewoon: alles boven een paar regels. Altijd: al het schrijfwerk. Auto: geen vaste grens; het model weegt per klus of de keten loont (losse delen, een toets die het nakijkt, groot genoeg voor vier hulpagents); nog niet gemeten. Het model beoordeelt zelf hoe zwaar het werk is. Staat de keten aan, dan vervalt de zin van "Uitbesteden" en telt een goedkoper hulpmodel niet als besparing. Telt niet mee in de besparing of de afrekening: een goedkoper model is geen winst van de plugin. Gelogd in keten.jsonl. Geldt voor nieuwe chats.',
+                'Beta. The main model reads, chooses and judges; cheap Haiku subagents write. Four do the groundwork and a test at once, the main model chooses on one image, then they build in parts at once until the test passes. The main model judges only what still fails. Sparing: only work across several files or many requirements. Normal: anything above a few lines. Always: all writing work. Auto: no fixed threshold; the model weighs per job whether the chain pays (independent parts, a test that checks it, large enough for four subagents); not measured yet. The model judges itself how heavy the work is. While the chain is on, the sentence of "Handing work off" is dropped and a cheaper subagent model does not count as a saving. Not counted in the saving or the bill: a cheaper model is no gain of the plugin. Logged in keten.jsonl. Applies to new chats.',
+              )}
+            </Text>
+            {wachtKeten && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
+            </Box>,
+            'keten',
+          )}
+          {kaartje(
+            tr(`Eén controle per bouw: ${isUit ? 'uit (tokensaver staat uit)' : isEenControle === 'auto' ? 'auto' : isEenControle ? 'aan' : 'uit'}`, `One review per build: ${isUit ? 'off (tokensaver is off)' : isEenControle === 'auto' ? 'auto' : isEenControle ? 'on' : 'off'}`),
+            <Box flexDirection="column">
+              <Box>
+                <Button key="eencontrole-aan" {...optie(isEenControle === '1', tr('aan', 'on'))} onPress={() => schrijf('eencontrole', '1')} />
+                <Button key="eencontrole-auto" {...optie(isEenControle === 'auto', 'auto')} onPress={() => schrijf('eencontrole', 'auto')} />
                 <Button key="eencontrole-uit" {...optie(!isEenControle, tr('uit', 'off'))} onPress={() => schrijf('eencontrole', '0')} />
               </Box>
             </Box>,
             <Text dimColor>
               {tr(
-                'De hoofdchat plant bij gebouwd werk één onafhankelijke controle in plaats van meerdere achter elkaar. In een proef vond een tweede controle niets meer; tweede en latere controles waren ongeveer $276 per week. Geldt voor nieuwe chats; bestaande workflow-scripts veranderen niet.',
-                'For built work the main chat plans one independent review instead of several in a row. In a trial a second review found nothing more; second and later reviews were about $276 a week. Applies to new chats; existing workflow scripts do not change.',
+                'De hoofdchat plant bij gebouwd werk één onafhankelijke controle in plaats van meerdere achter elkaar. In een proef vond een tweede controle niets meer; tweede en latere controles waren ongeveer $276 per week. Geldt voor nieuwe chats; bestaande workflow-scripts veranderen niet. Auto: Claude schat het per bouw zelf in: klein werk met weinig risico krijgt geen aparte controle, gewoon bouwwerk één, en werk met groot risico (geld, beveiliging, gegevens die weg kunnen raken) een tweede erbij. Auto is nog niet gemeten.',
+                'For built work the main chat plans one independent review instead of several in a row. In a trial a second review found nothing more; second and later reviews were about $276 a week. Applies to new chats; existing workflow scripts do not change. Auto: Claude judges it per build: small, low-risk work gets no separate review, normal build work one, and high-risk work (money, security, data that can be lost) a second one. Auto has not been measured yet.',
               )}
             </Text>,
             'controle',
@@ -3319,12 +3793,15 @@ export const register: Register = on => {
                 <Button key="toernooizin-uit" {...optie(!isToernooi, tr('uit', 'off'))} onPress={() => schrijf('toernooizin', '0')} />
               </Box>
             </Box>,
+            <Box flexDirection="column">
             <Text dimColor>
               {tr(
                 'Staat de hoofdchat op denkniveau max, dan krijgt die een korte extra instructie: zo diep denken als de taak vraagt en alleen schrijven wat nodig is. Gemeten op 50 programmeertaken met Opus 5.5 op max (plugin 0.60.5): ruim de helft goedkoper dan met de plugin alleen, en alle 50 opgelost, net als zonder de instructie. Op denkniveau middel gaf hij geen meetbare winst; daarom alleen op max. Geldt vanaf je volgende bericht; bij het eerste bericht van een chat gaat de plugin uit van het denkniveau van de vorige chat.',
                 'When the main chat is at thinking level max, it gets a short extra instruction: think only as deeply as the task needs and write only what is needed. Measured on 50 programming tasks with Opus 5.5 at max (plugin 0.60.5): more than half cheaper than with the plugin alone, and all 50 solved, as without the instruction. At thinking level medium it gave no measurable gain, so max only. Applies from your next message; for the first message of a chat the plugin assumes the thinking level of the previous chat.',
               )}
-            </Text>,
+            </Text>
+            {wachtToernooi && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
+            </Box>,
             'toernooi',
           )}
           {kaartje(
@@ -3479,23 +3956,20 @@ export const register: Register = on => {
         {kaartje(
           tr(`Bespaard${sb.sinds ? ` sinds ${datum(sb.sinds)}` : ''}`, `Saved${sb.sinds ? ` since ${datum(sb.sinds)}` : ''}`),
           <Box flexDirection="column">
-            {pv && pvVerschil > 0 ? (
-              <Box flexDirection="column">
-                <Text size="title" weight="bold" bold color="success">
-                  {dollar(pvVerschil)}
+            <Box flexDirection="column">
+              <Text size="title" weight="bold" bold color="success">
+                {delen(sb.totaal.eigen)[0]}
+              </Text>
+              <Text dimColor>{[tr('aantoonbaar door tokensaver, live geteld', 'demonstrably by tokensaver, counted live'), delen(sb.totaal.eigen)[1]].filter(Boolean).join(' · ')}</Text>
+            </Box>
+            {pv && pvVerschil > 0 && (
+              <Box marginTop={1} flexDirection="column">
+                <Text>
+                  {tr(
+                    `Tweede meting, anders gerekend: je verzoeken kostten samen ${dollar(pvVerschil)} minder dan als elk het gemiddelde van de 3 weken vóór de plugin had gekost${weekDeel(pvVerschil) ? ` (${weekDeel(pvVerschil)})` : ''}. Daarin zit ook wat niet live te tellen is.`,
+                    `Second measurement, worked out differently: your requests cost ${dollar(pvVerschil)} less in all than if each had cost the average of the 3 weeks before the plugin${weekDeel(pvVerschil) ? ` (${weekDeel(pvVerschil)})` : ''}. It also holds what cannot be counted live.`,
+                  )}
                 </Text>
-                <Text dimColor>
-                  {[tr('minder dan als elk verzoek het gemiddelde van de 3 weken vóór de plugin had gekost', 'less than if every request had cost the average of the 3 weeks before the plugin'), tr('API-waarde', 'API value'), weekDeel(pvVerschil)]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              </Box>
-            ) : (
-              <Box flexDirection="column">
-                <Text size="title" weight="bold" bold color="success">
-                  {delen(plus(sb.totaal.eigen, sb.totaal.instelling))[0]}
-                </Text>
-                <Text dimColor>{[tr('aantoonbaar door tokensaver', 'demonstrably by tokensaver'), delen(plus(sb.totaal.eigen, sb.totaal.instelling))[1]].filter(Boolean).join(' · ')}</Text>
               </Box>
             )}
             <Box marginTop={1} flexDirection="column">
@@ -3503,22 +3977,18 @@ export const register: Register = on => {
               {pv && pvVerschil > 0 && rest >= 0.005 && (
                 <Text dimColor>
                   {tr(
-                    'Samen is dat het totaal hierboven. In de rest zit wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk, valt niet te zeggen.',
-                    'Together that is the total above. The rest holds what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
+                    'Samen is dat de tweede meting. In de rest zit wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk, valt niet te zeggen.',
+                    'Together that is the second measurement. The rest holds what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
                   )}
                 </Text>
               )}
             </Box>
             <Box marginTop={1} flexDirection="column">
-              {(pv && pvVerschil > 0 && pvWeek !== null && pvVandaag !== null
-                ? ([
-                    ['b-week', tr('Totaal bespaard, laatste 7 dagen', 'Total saved, last 7 days'), totaalDelen(pvWeek, sb.week)],
-                    ['b-vandaag', tr('Totaal bespaard vandaag', 'Total saved today'), totaalDelen(pvVandaag, sb.vandaag)],
-                  ] as [string, string, [string, string]][])
-                : ([
-                    ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), delen(plus(sb.week.eigen, sb.week.instelling))],
-                    ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), delen(plus(sb.vandaag.eigen, sb.vandaag.instelling))],
-                  ] as [string, string, [string, string]][])
+              {(
+                [
+                  ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), periode(sb.week, pv && pvVerschil > 0 ? pvWeek : null)],
+                  ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), periode(sb.vandaag, pv && pvVerschil > 0 ? pvVandaag : null)],
+                ] as [string, string, [string, string]][]
               ).map(([k, l, [groot, klein]]) => regel(k, l, klein, groot))}
               {pv && regel('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), pv.van, pv.kop, 'success')}
             </Box>
@@ -3678,7 +4148,7 @@ export const register: Register = on => {
             {rij('s-aan', 'Tokensaver', isUit ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-kaart', tr('Kaart', 'Map'), isUit || isKaartUit ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-besteed', tr('Uit handen geven', 'Hand off'), isUit || isBesteedUit === '' ? tr('uit', 'off') : isBesteedUit === 'opus' ? tr('aan Opus 5.5', 'to Opus 5.5') : tr('aan Sonnet', 'to Sonnet'))}
-            {rij('s-controle', tr('Controles per bouw', 'Reviews per build'), !isUit && isEenControle ? tr('één', 'one') : tr('geen grens', 'no limit'))}
+            {rij('s-controle', tr('Controles per bouw', 'Reviews per build'), !isUit && isEenControle === 'auto' ? tr('auto (Claude schat in)', 'auto (Claude judges)') : !isUit && isEenControle ? tr('één', 'one') : tr('geen grens', 'no limit'))}
             {rij('s-toernooi', tr('Zuinige instructie op max', 'Lean instruction at max'), isUit || !isToernooi ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-warm', tr('Cache warmhouden', 'Keep cache warm'), isUit || warmMax === 0 ? tr('uit', 'off') : tr(`hoogstens ${warmMax} keer per pauze`, `at most ${warmMax} ${warmMax === 1 ? 'time' : 'times'} per pause`))}
             {rij('s-model', tr('Model hulpagents', 'Subagent model'), naamModel(nu.hulpmodel))}
