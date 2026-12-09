@@ -2,8 +2,11 @@
 // their work back as one dense image (beeld.py, stand 'dicht'), far fewer tokens than text, to approve it or to pick the best.
 // One writer: one subagent builds, the main model checks the diff or the file. Tournament: 2-4 subagents, each in its own folder and
 // with its own angle, build the same; all solutions come in one image and the main model picks or mixes.
-// Money: none of this counts in the plugin's own saving or its bill (decision of the owner: a cheaper model is no gain of the plugin).
-// It is only logged, in LeanMap/keten.jsonl and the log book; audit/besparing-controles.mjs (B57) keeps it out of the bill.
+// Money: only the image part of a chain read counts as a saving, like beeld (counter beeld-tel, action 'keten'). The text, the subagents
+// and the cheaper writer models never count (decision of the owner: a cheaper model is no gain of the plugin).
+// LeanMap/keten.jsonl and the log book get a line per step as well; audit/besparing-controles.mjs (B60) keeps the counting to the image part.
+import { KOP_TOKENS, TEKENS_PER_TOKEN } from './beeld'
+
 export const KETEN_NAAM = 'keten'
 export const KETEN_TOOL = 'mcp__tokensaver-ai__keten'
 export const UITSLAG_NAAM = 'keten_uitslag'
@@ -121,3 +124,17 @@ export const letterlijk = (tekst: string): string => {
 
 /** For the log: the kind of run. */
 export const stand = (n: number) => (n > 1 ? 'toernooi' : 'een')
+
+/**
+ * The saving of one chain read, per unique solution, in characters: `voor` is the solution's own text as the image shows it (text as
+ * tokens), `na` its share of the whole image cost (the header, the exact list and the image tokens). Nothing when the image holds only
+ * a part of the text, or there is no text or no token count.
+ */
+export const ketenTelling = (uniek: readonly { tekst: string }[], tokens: number, kopTekens: number, lijstTekens: number, volgende = 0): { voor: number; na: number }[] => {
+  const t = uniek.map(u => u.tekst.replace(/\s+$/, '').length)
+  const som = t.reduce((a, b) => a + b, 0)
+  if (volgende !== 0 || som === 0 || !(tokens > 0)) return []
+  const na = tokens * TEKENS_PER_TOKEN + Math.max(KOP_TOKENS * TEKENS_PER_TOKEN, kopTekens) + lijstTekens
+
+  return t.map(x => ({ voor: x, na: (na * x) / som }))
+}

@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const argv = process.argv.slice(2);
+let argv = process.argv.slice(2);
+// All steps given as one quoted argument: split it as a shell would, so both ways of calling work.
+if (argv.length === 1 && argv[0].trim().includes(" ")) argv = (argv[0].match(/"[^"]*"|[^ ]+/g) || []).map(x => x.length > 1 && x[0] === String.fromCharCode(34) && x.at(-1) === x[0] ? x.slice(1, -1) : x);
 const PROEF = argv[0] === '--hidden' && !!argv.shift();           // invisible window, separate throwaway profile
 const BASIS = process.platform === 'win32' ? process.env.LOCALAPPDATA : process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') : path.join(os.homedir(), '.local/share');
 const THUIS = path.join(BASIS, 'LeanBrowser'), MAP = path.join(THUIS, PROEF ? 'hidden' : 'visible');
@@ -28,7 +30,7 @@ const site = u => { const x = new URL(u); return kaal(x.hostname) + (x.port ? ':
 const past = (h, l) => l.some(n => { n = kaal(n); return h === n || h.endsWith('.' + n); });
 const waarom = u => {                                             // '' = may be opened
   let x; try { x = new URL(u); } catch { return 'not a full address (use https://...)'; }
-  if (!/^https?:$/.test(x.protocol)) return 'only http and https pages';
+  if (!/^https?:$/.test(x.protocol)) return x.protocol === 'file:' ? 'only http and https pages: serve the folder of this file on 127.0.0.1 on a port of your own choice, then open that address' : 'only http and https pages';
   if (x.username || x.password) return 'no password in the address';
   const h = kaal(x.hostname);
   if (past(h, INST.block || [])) return 'blocked by the user: ' + h;
@@ -403,13 +405,13 @@ async function main() {
     if (code >= 400) uit.push('status ' + code + ': this frame refuses to load outside its page. Use frame back');
     else if (await doe('leeg')) uit.push('this frame shows nothing on its own; it may only work inside its page. Use frame back');
   };
-  const uit = []; let nu = '', t0 = Date.now();
-  const STAP = ['map', 'block', 'read', 'tools', 'call', 'open', 'frame', 'see', 'text', 'click', 'fill', 'upload', 'wait', 'photo', 'where', 'errors', 'stop'];
+  const uit = []; let nu = '', t0 = Date.now(), gedaan = 0;
+  const STAP = ['map', 'block', 'read', 'tools', 'call', 'open', 'frame', 'see', 'text', 'click', 'fill', 'upload', 'wait', 'photo', 'js', 'watch', 'where', 'errors', 'stop'];
   const noteer = async (ok, error) => { let sn; if (nu !== 'stop') try { const u = new URL((await frame()).url); sn = u.protocol.startsWith('http') ? u.host : undefined; } catch { } logZet({ step: STAP.includes(nu) ? nu : '(unknown)', site: sn, ms: Date.now() - t0, ok, error }); };
   try {
     for (const [s, a, ...rest] of stappen) { const b = s === 'fill' && rest.length ? rest.join(' ') : rest[0]; // zonder aanhalingstekens niet stil afkappen
       if (nu) await noteer(true);
-      nu = s || ''; t0 = Date.now();
+      nu = s || ''; t0 = Date.now(); gedaan++;
       if (s === 'open') await ga(a);
       else if (s === 'frame') await kader(a, rest.join(' ')); else if (s === 'read') { const r = await lezen(a, rest.join(' ')); uit.push(r.t);  }
       else if (s === 'tools') uit.push(await gereedschap('', null));
@@ -437,19 +439,40 @@ async function main() {
       } else if (s === 'errors') {                                // console errors and failed requests of this page
         const hier = (await frame()).url; if (!mag(hier)) throw new Error(nietHier(hier));
         const l = []; v.op(m => {
-          if (m.method === 'Log.entryAdded' && /error|warning/.test(m.params.entry.level)) { const e = m.params.entry; l.push(e.level + ' ' + e.text + (e.url ? ' ' + e.url.split('?')[0] : '')); }
+          if (m.method === 'Log.entryAdded' && /error|warning/.test(m.params.entry.level)) { const e = m.params.entry; if (/[/]favicon[.]ico$/.test((e.url || '').split('?')[0])) return; /* the browser asks for it by itself; a page without one is not broken */ l.push(e.level + ' ' + e.text + (e.url ? ' ' + e.url.split('?')[0] : '')); }
           else if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; l.push('exception ' + (d.exception?.description || d.text).split('\n').slice(0, 2).join(' ')); }
           else if (m.method === 'Runtime.consoleAPICalled' && /error|assert/.test(m.params.type)) l.push('console ' + m.params.args.map(x => x.value ?? x.description ?? '').join(' '));
         });
         await c('Log.enable'); await c('Runtime.enable'); await slaap(400); await c('Runtime.disable'); await c('Log.disable'); v.op(null);
         uit.push(l.length ? l.length + ' errors\n' + l.slice(-10).map(x => x.replace(/\s+/g, ' ').slice(0, 220)).join('\n') : 'no errors');
+      } else if (s === 'js' || s === 'watch') {                  // a value of the page's own script, once or followed for some seconds
+        const hier = (await frame()).url; if (!mag(hier)) throw new Error(nietHier(hier));
+        let eigen = false; try { const u = new URL(hier); eigen = u.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) || /\.(localhost|test)$/.test(u.hostname); } catch { }
+        if (!eigen) throw new Error(s + ' only works on a page of your own (localhost, 127.0.0.1 or a file)');
+        const sec = s === 'watch' ? Math.min(120, Math.max(1, +a || 0)) : 0, expr = (s === 'watch' ? rest : [a, ...rest]).filter(x => x != null).join(' ');
+        if (!expr || (s === 'watch' && !(+a > 0))) throw new Error(s === 'watch' ? 'use: watch <seconds> <expression>' : 'use: js <expression>');
+        const lees = async () => { const r = await c('Runtime.evaluate', { expression: `(() => { try { const v = (${expr}); return JSON.stringify(v === undefined ? null : v) ?? 'null' } catch (e) { return 'ERR ' + e.message } })()`, returnByValue: true }); if (r.exceptionDetails) { const fout = (r.exceptionDetails.exception?.description || r.exceptionDetails.text).split('\n')[0]; if (!/^SyntaxError/.test(fout)) return 'ERR ' + fout; /* several statements: run as written, the last value counts */ const r2 = await c('Runtime.evaluate', { expression: expr, returnByValue: true }); if (r2.exceptionDetails) return 'ERR ' + (r2.exceptionDetails.exception?.description || r2.exceptionDetails.text).split('\n')[0]; return JSON.stringify(r2.result?.value === undefined ? null : r2.result.value) ?? 'null'; } return String(r.result?.value); };
+        if (s === 'js') { let w = await lees(); if (/^ERR /.test(w)) w += ' (page: ' + hier.split(/[?#]/)[0] + '; check that this is your page and that it has loaded)'; uit.push(w.length > 1500 ? w.slice(0, 1500) + ' … (' + w.length + ' chars; ask for a smaller part)' : w); }
+        else {
+          // Elke 100 ms een meting; per getal alleen begin, eind, kleinste en grootste, zodat een minuut kijken een paar regels kost.
+          const pad = {}, plat = (w, p, i) => { if (typeof w === 'number' || typeof w === 'boolean' || typeof w === 'string' || w === null) { (pad[p] ??= []).push([i, w]); } else if (Array.isArray(w)) { (pad[p + '.length'] ??= []).push([i, w.length]); w.slice(0, 40).forEach((x, k) => plat(x, p + '[' + k + ']', i)); } else if (w && typeof w === 'object') for (const k of Object.keys(w).slice(0, 40)) plat(w[k], p ? p + '.' + k : k, i); };
+          let n = 0, fout = 0, eerste = ''; const begin = Date.now();
+          while (Date.now() - begin < sec * 1000) { const w = await lees(); if (w.startsWith('ERR ')) { fout++; eerste ||= w; } else { try { plat(JSON.parse(w), '', n); } catch { fout++; eerste ||= 'ERR not JSON'; } } n++; await slaap(100); }
+          const g = x => Number.isInteger(x) ? String(x) : Math.abs(x) >= 100 ? x.toFixed(1) : x.toPrecision(4).replace(/\.?0+$/, '');
+          const regels = Object.entries(pad).map(([p, m]) => { const w = m.map(x => x[1]), getal = w.every(x => typeof x === 'number'), kort = m.length < n - fout ? ` (in ${m.length} of ${n - fout})` : '';
+            if (!getal) { const u = [...new Set(w.map(x => JSON.stringify(x)))]; return `${p || 'value'}: ${u.length === 1 ? 'always ' + u[0].slice(0, 60) : u.length + ' values, ' + u.slice(0, 4).map(x => x.slice(0, 30)).join(' ')}${kort}`; }
+            if (w.some(x => !Number.isFinite(x))) return `${p || 'value'}: NOT FINITE${kort}`;
+            const mn = Math.min(...w), mx = Math.max(...w); let keer = 0, t = 0, sprong = 0; for (let i = 1; i < w.length; i++) { const d = w[i] - w[i - 1], sg = Math.sign(d); if (sg && t && sg !== t) keer++; if (sg) t = sg; sprong = Math.max(sprong, Math.abs(d)); }
+            return mn === mx ? `${p || 'value'}: constant ${g(mn)}${kort}` : `${p || 'value'}: ${g(w[0])} -> ${g(w[w.length - 1])}, min ${g(mn)}, max ${g(mx)}, turns ${keer}, biggest step ${g(sprong)}${kort}`; });
+          uit.push(`watched ${((Date.now() - begin) / 1000).toFixed(1)} s, ${n} samples, ${fout} failed${eerste ? ' (' + eerste.slice(0, 120) + ')' : ''}\n` + regels.slice(0, 80).join('\n') + (regels.length > 80 ? `\n… ${regels.length - 80} more values; watch a smaller expression` : ''));
+        }
       } else if (s === 'where') { const hier = (await frame()).url; uit.push(mag(hier) ? hier.split('?')[0] : nietHier(hier)); }
       else if (s === 'stop') { fs.rmSync(bij, { force: true }); fs.rmSync(GEOPEND, { force: true }); await c('Browser.close').catch(() => {}); uit.push('closed'); }
       else throw new Error('unknown step ' + s);
     }
     if (nu) await noteer(true);
     if (auto && gezet) { await klaar(); const hier = (await frame()).url; if (mag(hier)) { const r = await doe('see', ' diff'); uit.push(r.t);  } else uit.push(nietHier(hier)); }
-  } catch (e) { uit.push('ERROR: ' + e.message + ' [' + RUN + ']'); process.exitCode = 1; await noteer(false, foutKort(e.message)); }
+  } catch (e) { uit.push('ERROR: ' + e.message + ' [' + RUN + ']'); if (stappen.length > 1) uit.push('step ' + gedaan + ' (' + nu + ') failed' + (stappen.length > gedaan ? '; not run: ' + stappen.slice(gedaan).map(x => x[0]).join(', ') : '')); process.exitCode = 1; await noteer(false, foutKort(e.message)); }
   if (dialogen.length) uit.push('dialog ' + dialogen.join(' | '));
   const tekst = uit.join('\n') || 'ok'; tellen(stappen, argv, tekst, !process.exitCode, auto);
   console.log(tekst);

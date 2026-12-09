@@ -131,8 +131,13 @@ export const toolMaat = (ran: { text?: unknown; content?: unknown; result?: unkn
   else if (typeof ran.text === 'string') tekens = ran.text.length
   else if (typeof ran.result === 'string') tekens = ran.result.length
   else if (ran.result !== undefined && ran.result !== null && typeof ran.result === 'object') {
-    const o = ran.result as { stdout?: unknown; stderr?: unknown }
-    if (typeof o.stdout === 'string') tekens = o.stdout.length + (typeof o.stderr === 'string' ? o.stderr.length : 0)
+    const o = ran.result as { stdout?: unknown; stderr?: unknown; isImage?: unknown }
+    const err = typeof o.stderr === 'string' ? o.stderr.length : 0
+    // a shell result that is a picture (the output given as an image): the base64 is not text the model reads
+    if (typeof o.stdout === 'string' && (o.isImage === true || /^data:image\/[a-z+.-]+;base64,/.test(o.stdout))) {
+      beelden = 1
+      tekens = err
+    } else if (typeof o.stdout === 'string') tekens = o.stdout.length + err
     else {
       try {
         tekens = JSON.stringify(ran.result)?.length ?? 0

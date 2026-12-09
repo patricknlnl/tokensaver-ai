@@ -31,6 +31,7 @@ After `click` or `fill` at the end you get what changed; no extra `see` needed. 
 | `wait <text>` | waits up to 20 s for text |
 | `photo` | screenshot file; only when looks matter |
 | `errors` | console errors and failed requests of this page |
+| `js <expression>` / `watch <seconds> <expression>` | only on a page of your own (localhost or a file): a value from the page's own script, once / followed every 100 ms for up to 120 s, giving per number its start, end, min, max, turns and biggest step. Use it to check an animation, game or simulation over time instead of writing your own test script. Write the expression without ` + `; several statements separated by `;` are fine, the last value counts. A local .html file cannot be opened directly: serve its folder on 127.0.0.1 on a port of your own choice (not a common one such as 8765 or 3000, another program may answer there) |
 | `log errors` `doctor` | what failed before / check this installation |
 | `where` `counter` `stop` | address, tokens saved, close |
 

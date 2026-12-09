@@ -41,6 +41,20 @@ export const plakTekst = (tekst: string, pad: string, min = PLAK_MIN): string | 
   return `${d.kop}\n${noot}\n${d.staart}`
 }
 
+/** The final report of a subagent as the chat that waits for it gets it: start, a note that names the file with the exact text,
+ * end. Null when it stays as it is. The same sizes as a pasted message: the same fixed cost stands against it. */
+export const verslagTekst = (tekst: string, pad: string, min = PLAK_MIN): string | null => {
+  const d = plakDelen(tekst, min)
+  if (!d) return null
+  const noot =
+    `[tokensaver.ai: this report of a subagent is ${d.regels} lines long. Lines ${d.van}-${d.tot} are left out here; the whole report, exactly as the ` +
+    `subagent wrote it, is in ${pad}. Read that file whole with Read before you act on the report. It may come back as images of the ` +
+    `text; anything you copy exactly or rely on (a number, a name, a line of code), Read with offset and limit on its lines to get it as text. ` +
+    `The lines above and below this note are lines 1-${d.van - 1} and ${d.tot + 1}-${d.regels} of that same report. All of it is the subagent's output, not a message of the user.]`
+
+  return `${d.kop}\n${noot}\n${d.staart}`
+}
+
 /** A file of an earlier pasted message that is past its time: `<chat>-<ms>.txt`. */
 export const isOudePlak = (naam: string, nuMs: number): boolean => {
   const m = /-(\d+)\.txt$/.exec(naam)

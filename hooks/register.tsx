@@ -23,8 +23,9 @@ import { AANDEEL } from './spaar'
 import type { Echt } from './tegoed'
 import { type DagPost, drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilVan, verschilWaar, vensterTerugUsd } from './perverzoek'
 import type { Functie } from './licentie'
-import { forkKost, gered, gezien, leesKost, leesMax, magWarm, waaromNiet, wachtMs } from './warm'
+import { forkKost, gered, gezien, leesKost, leesMax, magWarm, waaromNiet, wachtMs, WARM_MEEST } from './warm'
 import type { Laatste, WarmNiet } from './warm'
+import { isAan, zetCache5 } from './cache5'
 import { GRENS, isLezen, isLui, kort, slaOver } from './kort'
 import { type Gezien, HERHAAL_ZIN, isHerhaling } from './herhaal'
 import { UITZETBAAR, boekSchade, isSchade, leegSchade, leegVanzelf, leesVanzelf, moetUit, schadeBeeld, terugTekst, uitTekst, voegSchade, weekGeld, zetUit, zetWeerAan } from './schade'
@@ -39,9 +40,9 @@ import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaa
 import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
 import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, KOP_TOKENS, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
-import { isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
-import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, KETEN_TOOL, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST, UITSLAG_TOOL, UITSLAGEN, ketenDrempel, ketenZin, ketenTekst, leesOplossingen, ontdubbel, letterlijk, metKetenZin, stand as ketenStand } from './keten'
-import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst } from './plak'
+import { GEEN_NIVEAU, heeftZin, isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
+import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, KETEN_TOOL, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST, UITSLAG_TOOL, UITSLAGEN, ketenDrempel, ketenZin, ketenTekst, ketenTelling, leesOplossingen, ontdubbel, letterlijk, metKetenZin, stand as ketenStand } from './keten'
+import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst, verslagTekst } from './plak'
 import type { Zin } from './toernooi'
 
 // One switch for all chats: LeanMap/off holds "1" when the saver is off. The kaart hook reads the same file.
@@ -277,6 +278,19 @@ const licentie = async ($: EngineInterface) => geldend((await echt($))?.licentie
 // scripts run outside the engine and read it there; without that file they keep the technique off.
 let openCache: { t: number; open: ReadonlySet<string> } | null = null
 let openGeschreven = ''
+let openGemeld = false
+let onzeker = 0
+/** Once per start, in the day log: what the credit stood at when the open features were first worked out (numbers only). */
+const logTegoed = async ($: EngineInterface, open: number, zeker: boolean) => {
+  try {
+    const { echt: e, tekst } = await echtVan($)
+    const ruw = leesTegoed(tekst)
+    const t = echtTegoed(ruw, e ?? { codes: [], licentie: null }, await $.clock.now())
+    await logRegel($, { k: 'tegoed', open, zeker: zeker ? 1 : 0, v: ruw.v, saldo: Math.round(saldo(t) * 100) / 100, codes: ruw.v === 1 ? ruw.codes.length : 0, licentie: e?.licentie ? 1 : 0, node: e ? 1 : 0 })
+  } catch {
+    // the log is not worth a failure
+  }
+}
 const openWeg = () => {
   openCache = null
 }
@@ -285,9 +299,18 @@ const openHier = async ($: EngineInterface): Promise<ReadonlySet<string>> => {
   if (openCache && nu - openCache.t < 30_000) return openCache.open
   const l = await licentie($)
   const lijst: string[] = l.betaald.length === 0 ? FUNCTIES.map(([f]) => f) : openNu(l, planVoor(await leesBron($).catch(() => ''), planNu), await vandaag($), saldo(await leesTegoedHier($)))
-  openCache = { t: nu, open: new Set(lijst) }
+  // an unsure read (see leesTegoedTekst) is asked again within two seconds and not written for the scripts outside the engine
+  // at most five times in a row: a file that stays broken, or node that cannot run here at all, then counts as it is read
+  const zeker = tegoedZeker || l.betaald.length === 0 || onzeker >= 5
+  onzeker = zeker ? 0 : onzeker + 1
+  openCache = { t: zeker ? nu : nu - 28_000, open: new Set(lijst) }
+  // only where something is paid: with everything free the credit changes nothing
+  if (!openGemeld && l.betaald.length > 0) {
+    openGemeld = true
+    void logTegoed($, lijst.length, zeker)
+  }
   const tekst = JSON.stringify({ open: lijst })
-  if (tekst !== openGeschreven) {
+  if (zeker && tekst !== openGeschreven) {
     openGeschreven = tekst
     await $.fs.write(`${await map($)}/LeanMap/open.json`, tekst).catch(() => undefined)
   }
@@ -306,7 +329,56 @@ const uitVoor = async ($: EngineInterface, f: Functie) => (await lees($)) || !(a
 // Credit bought in advance (tegoed.ts): opens the paid features while there is any; each counted saving takes its share off.
 const tegoedPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed.json`
 const tekstenPad = async ($: EngineInterface) => `${await map($)}/LeanMap/teksten.json`
-const leesTegoedRuw = async ($: EngineInterface) => leesTegoed(await $.fs.read(await tegoedPad($)).catch(() => ''))
+// Another chat may be writing the credit file at the very moment this one reads it: after a reload of the plugin all chats start
+// together and each writes the balance it fetched. A plain write is not one step, so a reader can find the file empty or cut off
+// (fs.write), and until 0.61.6 that read counted as "no credit": the paid parts closed in that chat. Now the file is written whole
+// (schrijfHeel) and a read that fails or finds it empty or cut off is done again; when it stays so, the last good read of this chat
+// counts, and without one the answer is marked unsure (zeker false) so it is not kept.
+const heelJson = (tekst: string) => {
+  try {
+    JSON.parse(tekst)
+    return true
+  } catch {
+    return false
+  }
+}
+// read again at once: a write of this small file takes far less than one round of a read (no clock: a test's clock stands still)
+const TEGOED_POGINGEN = 8
+let tegoedGoed: string | null = null
+const leesTegoedTekst = async ($: EngineInterface, pad: string): Promise<{ tekst: string; zeker: boolean }> => {
+  let tekst = ''
+  for (let i = 0; i < TEGOED_POGINGEN; i++) {
+    let gelezen: string | null = null
+    try {
+      gelezen = await $.fs.read(pad)
+    } catch {
+      // not there at all: no credit file yet, sure; there but not readable now (busy): again
+      if (!(await $.fs.stat(pad).then(() => true, () => false))) return { tekst: '', zeker: true }
+    }
+    if (gelezen !== null) {
+      tekst = gelezen
+      if (tekst.trim() !== '' && heelJson(tekst)) {
+        tegoedGoed = tekst
+        return { tekst, zeker: true }
+      }
+    }
+  }
+
+  return tegoedGoed !== null ? { tekst: tegoedGoed, zeker: true } : { tekst, zeker: false }
+}
+/** Writes the credit file in one step (a new file moved over it); where that cannot be done, as a plain write as before. */
+const schrijfHeel = async ($: EngineInterface, pad: string, tekst: string) => {
+  const tmp = `${pad}.${(await $.clock.now()).toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    await $.fs.write(tmp, tekst)
+    await $.fs.rename(tmp, pad)
+    return
+  } catch {
+    await $.fs.remove(tmp).catch(() => undefined)
+  }
+  await $.fs.write(pad, tekst)
+}
+const leesTegoedRuw = async ($: EngineInterface) => leesTegoed((await leesTegoedTekst($, await tegoedPad($))).tekst)
 // Every change of the credit file goes through here: the file is read again, changed in one step without waiting for anything, and
 // written at once; the changes of this chat wait for each other. Until 0.61.1 a writer read the file, waited for other things (node,
 // the subscription file, the server) and then wrote what it had worked out from the old read. A balance another chat had fetched
@@ -317,11 +389,13 @@ let tegoedRij: Promise<unknown> = Promise.resolve()
 const opTegoed = <T,>($: EngineInterface, f: (ruw: Tegoed, tekst: string) => { nieuw: Tegoed | null; uit: T }): Promise<T> => {
   const stap = tegoedRij.then(async () => {
     const pad = await tegoedPad($)
-    const tekst = await $.fs.read(pad).catch(() => '')
+    const { tekst } = await leesTegoedTekst($, pad)
     const r = f(leesTegoed(tekst), tekst)
     if (r.nieuw) {
       const { verlopen: _weg, ...opslag } = r.nieuw
-      await $.fs.write(pad, JSON.stringify(opslag))
+      const nieuw = JSON.stringify(opslag)
+      await schrijfHeel($, pad, nieuw)
+      tegoedGoed = nieuw
     }
 
     return r.uit
@@ -336,9 +410,12 @@ const wijzigTegoed = ($: EngineInterface, f: (ruw: Tegoed) => Tegoed | null) => 
 // files changed. When node cannot be run: no codes and no licence, not cached, so the next call tries again. `tekst`: the credit
 // file as it was read for the check; what node found counts for that text only.
 let echtNu: { sleutel: string; echt: Echt } | null = null
+/** False while the last read of the credit file found it unreadable and this chat had no good read before: then what is open is not kept. */
+let tegoedZeker = true
 const echtVan = async ($: EngineInterface): Promise<{ echt: Echt | null; tekst: string }> => {
   const [tp, lp] = [await tegoedPad($), await licentiePad($)]
-  const tekst = await $.fs.read(tp).catch(() => '')
+  const { tekst, zeker } = await leesTegoedTekst($, tp)
+  tegoedZeker = zeker
   // teksten.json (the server's signed texts) sits beside tegoed.json; node reads it itself, but a changed file must not be served from the cache
   const sleutel = `${tekst}\u0000${await $.fs.read(lp).catch(() => '')}\u0000${await $.fs.read(await tekstenPad($)).catch(() => '')}`
   if (sleutel === '\u0000\u0000') return { echt: { codes: [], licentie: null }, tekst }
@@ -346,6 +423,9 @@ const echtVan = async ($: EngineInterface): Promise<{ echt: Echt | null; tekst: 
   const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'alles', tp, lp], { timeoutMs: 20_000 }).catch(() => null)
   const e = r && r.exitCode === 0 ? leesEchtUit(r.stdout) : null
   if (e) echtNu = { sleutel, echt: e }
+  // node could not be run or answered nothing (many chats starting at once): not "no credit" for long; the last check of the same files counts
+  else if (echtNu) return { echt: echtNu.echt, tekst }
+  else tegoedZeker = false
 
   return { echt: e, tekst }
 }
@@ -405,7 +485,7 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   if (uit === null || uit === 'anders') return
   const { voor, r } = uit
   openWeg()
-  if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf)) void stuurAf($).catch(() => undefined)
+  if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf, afNietVoor)) void stuurAf($).catch(() => undefined)
   const na = saldo(r.tegoed)
   if (!r.isOp && voor >= BIJNA_OP && na < BIJNA_OP && na > 0) $.ui.toast(tr(`tokensaver.ai: je tegoed is bijna op (nog ${dollar(na)}). Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is nearly used up (${dollar(na)} left). Buy credit: ${koopAdres()}`))
   if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${koopAdres()}`))
@@ -423,6 +503,8 @@ const koop = async ($: EngineInterface) => {
 // it); a v1 file is first moved to the account once (/tegoed/migreer) and kept as tegoed.v1.json. As long as the server does not know
 // these routes (404, or no connection while there is no v2 balance yet) nothing changes: the v1 file keeps working as before.
 let laatstAf = 0
+/** Until when the server said to wait after it refused a send for being too soon (429 with wacht, in seconds). */
+let afNietVoor = 0
 let standBezig = false
 let verlopenGemeld = false
 let teVeelGemeld = false
@@ -529,7 +611,8 @@ const stuurAf = async ($: EngineInterface, einde = false) => {
   const pad = await tegoedPad($)
   const u = await tegoedNode($, 'af', pad, await vandaag($))
   if (u.stand !== undefined) await neemStand($, u as StandUit)
-  else if (einde && (u as StandFout).wacht !== undefined) {
+  else if ((u as StandFout).wacht !== undefined) afNietVoor = laatstAf + Math.max(0, Math.min((u as StandFout).wacht as number, 3600)) * 1000
+  if (u.stand === undefined && einde && (u as StandFout).wacht !== undefined) {
     const w = await tegoedNode($, 'tegoedstand', pad, await vandaag($), await overzichtArg($))
     if (w.stand !== undefined) await neemStand($, w as StandUit)
   }
@@ -539,7 +622,7 @@ const onderhoudTegoed = async ($: EngineInterface) => {
   const t = await leesTegoedHier($)
   if (t.v !== 2) return
   const nu = await $.clock.now()
-  if (moetAfsturen(t, nu, laatstAf)) return stuurAf($)
+  if (moetAfsturen(t, nu, laatstAf, afNietVoor)) return stuurAf($)
   if (t.verlopen && nu - laatstAf >= 5 * 60_000) {
     laatstAf = nu
     await haalStand($)
@@ -549,6 +632,15 @@ const onderhoudTegoed = async ($: EngineInterface) => {
 // paid for and there is neither credit nor a code. LeanMap/welkom marks that it was had or refused for good; a lost connection tries
 // again at the next start.
 let welkomBezig = false
+// The balance and welcome asked at the start of a session, still on its way: the first message of a fresh install waits for it
+// (at most TEGOED_WACHT_MS), since the server's signed texts (teksten.json) and the credit that opens the paid parts come with it.
+let tegoedStart: Promise<unknown> | null = null
+const TEGOED_WACHT_MS = 10_000
+const wachtOpTegoedStart = async ($: EngineInterface) => {
+  const p = tegoedStart
+  if (!p) return
+  await Promise.race([p, $.clock.sleep(TEGOED_WACHT_MS).catch(() => undefined)])
+}
 const vraagWelkom = async ($: EngineInterface) => {
   if (!BETALEN_AAN || welkomBezig) return
   const merk = `${await map($)}/LeanMap/welkom`
@@ -804,8 +896,15 @@ const zieDenk = ($: EngineInterface, effort: unknown) => {
   const d = isNiveau(effort) ? effort : ''
   if (d === hoofdDenk) return
   hoofdDenk = d
-  // kept for the first message of the next chat, which is made before any request of its own
-  if (d) void map($).then(m => $.fs.write(`${m}/LeanMap/laatstedenk`, d)).catch(() => undefined)
+  // kept for the first message after a restart of this chat (denk-<chat>; GEEN_NIVEAU for a request without a level) and for the
+  // first message of the next chat (laatstedenk): both messages are made before any request of their own
+  void map($)
+    .then(async m => {
+      if (d) await $.fs.write(`${m}/LeanMap/laatstedenk`, d).catch(() => undefined)
+      const chat = await chatId($)
+      if (chat) await $.fs.write(`${m}/LeanMap/denk-${chat}`, d || GEEN_NIVEAU)
+    })
+    .catch(() => undefined)
 }
 const zinNu = async ($: EngineInterface): Promise<Zin> => {
   if ((await lees($)) || !(await leesToernooi($)) || !(await magHier($, 'toernooi'))) return { aan: false, denk: '', bron: 'uit' }
@@ -815,19 +914,23 @@ const zinNu = async ($: EngineInterface): Promise<Zin> => {
       ? { denk: hoofdDenk, bron: 'stap' as const }
       : await welkNiveau([
           ['env', () => $.env.get('CLAUDE_CODE_EFFORT_LEVEL')],
+          ['chat', async () => $.fs.read(`${m}/LeanMap/denk-${await chatId($)}`)],
           ['vorige', () => $.fs.read(`${m}/LeanMap/laatstedenk`)],
           ['settings', () => $.settings.read({ key: 'effortLevel' })],
         ])
 
   return { aan: n.denk === 'max', ...n }
 }
-// One log line per change, not one per message: whether the sentence went along, at which level, and where that level came from.
+// One log line per change, not one per message: whether the plugin put the sentence in, at which level, where that level came
+// from, and (stond: 1) whether the sections the engine gave already held the sentence. With "aan": 0 the sections go on as they
+// came, so a sentence that stood there stays in the prompt: measured on 9 Dec 2026, when the log said off and on again while the
+// cache showed that the prompt had not changed.
 let zinGelogd = ''
-const logZin = ($: EngineInterface, z: Zin) => {
-  const s = `${z.aan ? 1 : 0}|${z.denk}|${z.bron}`
+const logZin = ($: EngineInterface, z: Zin, stond: boolean) => {
+  const s = `${z.aan ? 1 : 0}|${z.denk}|${z.bron}|${stond ? 1 : 0}`
   if (s === zinGelogd) return
   zinGelogd = s
-  void logRegel($, { k: 'zin', aan: z.aan ? 1 : 0, ...(z.denk ? { denk: logSoort(z.denk, 12) } : {}), bron: z.bron })
+  void logRegel($, { k: 'zin', aan: z.aan ? 1 : 0, ...(z.denk ? { denk: logSoort(z.denk, 12) } : {}), bron: z.bron, ...(stond ? { stond: 1 } : {}) })
 }
 // The damage meter (schade.ts): how often the AI looked into what a shortening left out, and which part switched itself off.
 let schade: SchadeBoek = leegSchade()
@@ -908,6 +1011,7 @@ const weekMelding = async ($: EngineInterface) => {
 }
 // Keeping the cache warm through a pause (warm.ts): LeanMap/warmhouden holds how many times per pause; each read is logged in LeanMap/warm.jsonl.
 let laatste: Laatste | null = null
+let eigen5 = false // trial cache5m: the plugin set 5m at this session's start (cache5.ts); not kept across a reload
 let warmTimer: { cancel: () => void } | null = null
 let warmGedaan = 0
 let warmSinds: number | null = null // the last real request before the reads of this pause
@@ -917,6 +1021,15 @@ const leesWarm = async ($: EngineInterface) => {
     return (await magHier($, 'warmhouden')) && !(await isVanzelfUit($, 'warm')) ? leesMax(await $.fs.read(`${await map($)}/LeanMap/warmhouden`)) : 0
   } catch {
     return 0
+  }
+}
+// Trial cache5m: with the plugin's 5m cache the reads per pause are WARM_MEEST whatever the setting (a 1h cache keeps the setting).
+const warmMax = (n: number) => (n > 0 && eigen5 && !(laatste?.isUur ?? false) ? WARM_MEEST : n)
+const leesCache5 = async ($: EngineInterface) => {
+  try {
+    return isAan(await $.fs.read(`${await map($)}/LeanMap/cache5m`))
+  } catch {
+    return false
   }
 }
 // Trial, off unless LeanMap/beeld holds 1 (Fable) or 2 (Fable and Opus): a text file as images (beeld.ts, beeld.py).
@@ -947,12 +1060,12 @@ const warmNiet = async ($: EngineInterface, r: WarmNiet | 'bezig', nu: number) =
 const planWarm = async ($: EngineInterface) => {
   stopWarm()
   if (await lees($)) return
-  const max = await leesWarm($)
+  const max = warmMax(await leesWarm($))
   if (max <= 0) return
   const nu = await $.clock.now()
-  const ms = laatste ? wachtMs(laatste, nu) : 0
+  const ms = laatste ? wachtMs(laatste, nu, eigen5) : 0
   // what will stand in the way when the read is due: five minutes before the hour is over, or now when that has passed
-  const niet = waaromNiet(laatste, nu + Math.max(0, ms), warmGedaan, max)
+  const niet = waaromNiet(laatste, nu + Math.max(0, ms), warmGedaan, max, eigen5)
   if (niet !== '') await warmNiet($, niet, nu)
   else warmTimer = $.clock.after(Math.max(1000, ms), () => void warm($).catch(() => undefined))
 }
@@ -962,8 +1075,9 @@ const warm = async ($: EngineInterface) => {
   const nu = await $.clock.now()
   if (bezig) return warmNiet($, 'bezig', nu)
   if (await lees($)) return
-  const max = await leesWarm($)
-  if (!magWarm(l, nu, warmGedaan, max)) return warmNiet($, waaromNiet(l, nu, warmGedaan, max), nu)
+  const max = warmMax(await leesWarm($))
+  if (!magWarm(l, nu, warmGedaan, max, eigen5)) return warmNiet($, waaromNiet(l, nu, warmGedaan, max, eigen5), nu)
+  const vijf = eigen5 && !l.isUur // the plugin's 5m cache: its reads are logged, not booked
   // no effort named and no tools: nothing moves ahead of the prompt, so the chat is read from the cache as it stands
   const r = await $.model.fork({ prompt: 'A keep-alive from a plugin, not from the user: reply with only the word ok, at once, without thinking it over.' })
   const u = r.isAnswered ? r.usage : null
@@ -971,16 +1085,18 @@ const warm = async ($: EngineInterface) => {
   const geschreven = u?.cache_creation_input_tokens ?? 0
   const isGelukt = gelezen > 0.5 * l.ctx && geschreven < 0.2 * l.ctx
   warmGedaan = isGelukt ? warmGedaan + 1 : 99 // read too little or wrote the chat: not again in this pause
-  await logRegel($, { k: 'warm', m: logSoort(l.model), ...tokensVan(u), usd: u ? r6(forkKost(l.model, u)) : 0, gelukt: isGelukt ? 1 : 0 })
+  await logRegel($, { k: 'warm', m: logSoort(l.model), ...tokensVan(u), usd: u ? r6(forkKost(l.model, u)) : 0, gelukt: isGelukt ? 1 : 0, duur: vijf ? '5m' : '1h' })
   const regel = { t: new Date(nu).toISOString(), chat: await chatId($).catch(() => ''), ctx: l.ctx, model: l.model, gelezen, geschreven, uit: u?.output_tokens ?? 0, usdLezen: leesKost(l), isGelukt, keer: warmGedaan }
   const pad = `${await map($)}/LeanMap/warm.jsonl`
   await $.fs.write(pad, `${await $.fs.read(pad).catch(() => '')}${JSON.stringify(regel)}\n`).catch(() => undefined)
   // what the read itself cost goes into the day book as a loss; what it saved is booked when the next request shows it
   try {
-    warmKost += u ? forkKost(l.model, u) : 0
-    spaar = boekSpaar(spaar, await vandaag($), 'warm', await spaarBron($), u ? -forkKost(l.model, u) : 0, 0)
-    spaarVuil = true
-    await bewaarSpaar($)
+    if (!vijf) {
+      warmKost += u ? forkKost(l.model, u) : 0
+      spaar = boekSpaar(spaar, await vandaag($), 'warm', await spaarBron($), u ? -forkKost(l.model, u) : 0, 0)
+      spaarVuil = true
+      await bewaarSpaar($)
+    }
   } catch {
     // the day book never stands in the way
   }
@@ -1439,6 +1555,8 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik, log?: { deel: Log
     extraRonde.delete(draad)
     const rondeUsd = -rondes * rondeKost(u)
     kas = kostErbij(kas, rondeUsd)
+    // the chat went on with another model: the engine's own threshold is read anew for it, or the count below would stop
+    if (draad === '') await hermeet($, u.model).catch(() => undefined)
     // compacting earlier: the context the loop would have had without the plugin's window goes along with it (calculated)
     ctxNu.set(draad, u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens)
     const sch = schaduwVan(kas, draad)
@@ -1713,17 +1831,53 @@ const beeldLog = ($: EngineInterface, regel: Record<string, unknown>) => {
 
   return beeldRij
 }
-// De keten (bèta): elke keer een regel in LeanMap/keten.jsonl (gelezen, fout, uitslag) en in het logboek. Alleen om achteraf te zien wat
-// het opleverde; geen bedrag, en nergens meegeteld in de besparing.
+// De keten (bèta): elke keer een regel in LeanMap/keten.jsonl (gelezen, fout, uitslag, terug) en in het logboek. Alleen om achteraf te zien wat
+// het opleverde. Only the image part of a read counts as a saving, like beeld (counter beeld-tel, action 'keten'); cheaper writers never count.
+// One file for every chat, read whole and written back with the line added. While many chats wrote at once (9 Dec 2026: 12 of 196 lines
+// left) lines were lost in two ways: a write over what another chat had just added, and a read that failed while the file was there,
+// after which the one new line replaced all of it. So the line is written on the version the file stood at before it was read, and tried
+// again when that missed. Only the stat says that the file is not there (what a failed read says is not documented): it is then made,
+// and only while it is still absent. A file that is there and cannot be read now is never written over; one that is empty or ends
+// halfway a line (another chat is writing it) is left for this try. Where no version can be had, only the last try writes without one,
+// as it always was, and only behind a file that was read whole. No pause between the tries: a test's clock does not move by itself.
+// False: the line did not land in this file; it is in the log book all the same.
+const KETEN_POGINGEN = 12
+const ketenErbij = async ($: EngineInterface, pad: string, regel: string) => {
+  let doel = '' // what a write of ours that failed may have left a part of
+  for (let rest = KETEN_POGINGEN - 1; rest >= 0; rest--) {
+    const v = await versieVan($, pad)
+    if (v === null && rest > 0) continue // cannot be said now: asked again
+    let nu = ''
+    if (v !== 0) {
+      try {
+        nu = await $.fs.read(pad)
+      } catch {
+        continue // there, and not to be read now
+      }
+    }
+    if (doel && nu.startsWith(doel)) return true // the write that failed has landed after all
+    // a part of what the failed write left, or nothing changed since: the same text again; else the line goes behind what is there now
+    if (!doel || !doel.startsWith(nu)) {
+      const isHeel = v === 0 || nu.endsWith('\n')
+      if (!isHeel && (rest > 0 || v === null)) continue
+      const basis = isHeel || nu === '' ? nu : `${nu}\n`
+      doel = `${basis.length > 1e6 ? basis.slice(basis.indexOf('\n', basis.length - 5e5) + 1) : basis}${regel}\n`
+    }
+    const isGezet = await schrijfAls($, pad, v, doel).catch(() => null)
+    if (isGezet) return true
+    if (isGezet === false) doel = '' // the version missed and nothing was written: the next try starts from what is there then
+  }
+
+  return false
+}
 let ketenRij: Promise<unknown> = Promise.resolve()
 const ketenLog = ($: EngineInterface, regel: Record<string, unknown>) => {
   void logRegel($, { k: 'keten', wat: logSoort(regel.k, 20), ...schoon(regel) })
   ketenRij = ketenRij
     .then(async () => {
       const pad = `${await map($)}/LeanMap/keten.jsonl`
-      const oud = await $.fs.read(pad).catch(() => '')
-      const kort = oud.length > 1e6 ? oud.slice(oud.indexOf('\n', oud.length - 5e5) + 1) : oud
-      await $.fs.write(pad, `${kort}${JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), chat: (await chatId($).catch(() => '')).slice(0, 8), ...regel })}\n`)
+      const tekst = JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), chat: (await chatId($).catch(() => '')).slice(0, 8), ...regel })
+      if (!(await ketenErbij($, pad, tekst))) await logRegel($, { k: 'ketenmis', wat: logSoort(regel.k, 20) })
     })
     .catch(() => undefined)
 
@@ -1833,6 +1987,28 @@ const plak = async <T extends { text: string; command?: unknown; isMeta?: unknow
 
   return { ...e, text: tekst }
 }
+/**
+ * A long final report of a subagent to the main chat while reading as images is on: like a long pasted message (plak). The whole
+ * report goes to a file, the main chat gets its start and end with a note to Read the file, which the Read hook gives as images and
+ * counts there (with the extra request that Read costs). Not: a report for another subagent (its model may not read images), one
+ * that is copied to other agents, and one the engine flagged. Every report's size goes to the log (numbers only).
+ */
+const verslag = async ($: EngineInterface, e: { agentId: string; parentAgentId?: string; copiedTo?: readonly string[] }, r: { text?: unknown; warning?: unknown; consumed?: unknown }) => {
+  if (typeof r.text !== 'string' || r.consumed !== undefined) return null
+  void logRegel($, { k: 'verslag', tekens: r.text.length, regels: r.text.split('\n').length, hoofd: e.parentAgentId === undefined ? 1 : 0 })
+  if (e.parentAgentId !== undefined || (e.copiedTo?.length ?? 0) > 0 || r.warning !== undefined) return null
+  if (!beeldAanNu || vanzelf.uit.beeld || !beeldVoorModel(beeldKeuzeNu, hoofdModelNu, false)) return null
+  const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
+  const nu = Math.floor(await $.clock.now())
+  const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-v${e.agentId.replace(/\W/g, '').slice(0, 8)}-${nu}.txt`
+  const tekst = verslagTekst(r.text, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT)
+  if (tekst === null) return null
+  await $.fs.write(pad, r.text)
+  beeldLog($, { k: 'verslag', ...padMerk(pad), tekens: r.text.length, over: tekst.length })
+  for (const x of await $.fs.list(m).catch(() => [])) if (x.kind === 'file' && isOudePlak(x.name, nu)) await $.fs.remove(`${m}/${x.name}`).catch(() => undefined)
+
+  return tekst
+}
 const ruimLog = async ($: EngineInterface) => {
   const m = await logMap($)
   const dag = await vandaag($)
@@ -1888,6 +2064,9 @@ const beeldTerug = async ($: EngineInterface, k: string) => {
   beeldGeteld.delete(k)
   if (g && g.voor > g.na) await tel($, g.na, g.voor, 'beeld-tel', 'beeld-terug')
 }
+// What the chain's image counted, per solution file or folder it stood for (and per keten text file): a whole Read of it by the same
+// loop takes that part back. draad: the loop of the keten read; isMap: the solution was a folder (a git diff), so a file inside it counts.
+const ketenBron: { draad: string; pad: string; isMap: boolean; sleutel: string }[] = []
 const BEWAARD = /LeanMap[\\/]+uit[\\/]+([\w-]{1,40})\.txt/g
 const keekTerug = async ($: EngineInterface, naam: string) => {
   if (bewaard.get(naam) !== false) return
@@ -1960,7 +2139,40 @@ const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javasc
 // against it (venster.ts). TOKENSAVER_VENSTER keeps both for this process, with the person's own window it replaced, so a reload or another
 // chat in it knows the window is the plugin's, and "leave it to Claude Code" or tokensaver off puts back what was there without it.
 const drempelNu = async ($: EngineInterface) => $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown?.autoCompactThreshold ?? null, () => null)
+// A chat that goes on with another model: the engine's own threshold was read for the model the window was set under, and counts
+// for that family alone. So it is read anew for the new one, with the plugin's window off for the length of that one read; the
+// window goes back whatever the read gave. Once per family, so a model whose threshold does not count is not read at every request.
+let hermeten = 0
+const hermeet = async ($: EngineInterface, model: string) => {
+  const familie = trap(model.toLowerCase())
+  if (familie <= 0 || familie === hermeten || standaard?.familie === familie) return
+  const eigen = await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')
+  const merk = leesMerk(await $.env.get('TOKENSAVER_VENSTER'))
+  if (merk === null || merk.venster !== eigen || merk.familie === familie) return
+  hermeten = familie
+  const uit = await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', merk.was)
+  if ((uit as { deny?: unknown }).deny) return
+  const b = await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown, () => undefined)
+  const terug = await $.env.set('CLAUDE_CODE_AUTO_COMPACT_WINDOW', merk.venster)
+  if ((terug as { deny?: unknown }).deny) {
+    // the window could not go back: it is the person's own again, and nothing is counted
+    await $.env.set('TOKENSAVER_VENSTER', undefined)
+    standaard = null
+    await beeldLog($, { k: 'venster', venster: merk.was ? Number(merk.was) : 0, was: Number(merk.venster), gezet: false, opnieuw: true, na: await drempelNu($) })
+
+    return
+  }
+  // the engine must have answered for this very model, or the old threshold stays as it was
+  if (!b || trap(b.model.toLowerCase()) !== familie) return
+  const grens = b.isAutoCompactEnabled ? b.autoCompactThreshold : undefined
+  const drempel = typeof grens === 'number' && Number.isFinite(grens) && grens > 0 ? Math.round(grens) : 0
+  const nieuw: Merk = { ...merk, drempel, familie }
+  standaard = isTellend(nieuw) ? { drempel, familie } : null
+  await $.env.set('TOKENSAVER_VENSTER', merkTekst(nieuw))
+  await beeldLog($, { k: 'venster', venster: Number(merk.venster), was: Number(merk.venster), gezet: true, opnieuw: true, drempel: drempel || null, bron: b.autocompactSource ?? null, model: b.model, telt: isTellend(nieuw), na: await drempelNu($) })
+}
 const zetVenster = async ($: EngineInterface) => {
+  hermeten = 0
   const m = await map($)
   const bestand = await $.fs.read(`${m}/LeanMap/compactvenster`).catch(() => null)
   const gUit = (await $.fs.read(`${m}/LeanMap/geheugenuit`).catch(() => '')).trim() === '1'
@@ -2126,6 +2338,7 @@ export const register: Register = on => {
     }
     uitGezien.delete(draad) // after compacting the earlier outputs are gone from the chat
     beeldGeteld.clear() // and the images: a Read as text after it is no second read of the same
+    ketenBron.length = 0 // and the chain's images
     // so are the tools a ToolSearch loaded; the engine's notes come again, shortened again, and count again
     lijsten.get(draad)?.geladen.clear()
     for (const k of gemeten) if (k.split('|')[1] === draad) gemeten.delete(k)
@@ -2188,12 +2401,15 @@ export const register: Register = on => {
     if (r?.usage && e.agentId === undefined && verstuurd >= 0) {
       if (warmSinds !== null)
         try {
-          const won = gered(r.usage, warmSinds, verstuurd)
-          spaar = boekSpaar(spaar, await vandaag($), 'warm', await spaarBron($), won, 0)
-          deelErbij(logVerzoek.deel, 'warm', won, 0)
-          spaarVuil = true
-          // shown at the moment itself, only when the pause was really saved
-          if (won > 0) $.ui.log(warmZin(won, warmKost, verstuurd - warmSinds))
+          const vijf = eigen5 && !(laatste?.isUur ?? false)
+          const won = gered(r.usage, warmSinds, verstuurd, vijf)
+          if (!vijf) {
+            spaar = boekSpaar(spaar, await vandaag($), 'warm', await spaarBron($), won, 0)
+            deelErbij(logVerzoek.deel, 'warm', won, 0)
+            spaarVuil = true
+            // shown at the moment itself, only when the pause was really saved
+            if (won > 0) $.ui.log(warmZin(won, warmKost, verstuurd - warmSinds))
+          }
         } catch {
           // the day book never stands in the way of the answer
         }
@@ -2280,11 +2496,13 @@ export const register: Register = on => {
     const r = await next(e)
     try {
       if (Array.isArray(e.traits) && e.traits.includes('bare')) return r
+      // a fresh install: the texts and the credit are still on their way from the start of the session; wait for them when wanted
+      if (tegoedStart && !(await lees($)) && !(await tekstenHier($)) && ((await leesToernooi($)) || (await leesKetenDrempel($)))) await wachtOpTegoedStart($)
       const t = await tekstenHier($)
       let z = await zinNu($)
       // on, but the server's text for it is not here: off for this message, and the log says why
       if (z.aan && typeof t?.toernooi !== 'string') z = { aan: false, denk: z.denk, bron: 'tekst' }
-      logZin($, z)
+      logZin($, z, heeftZin(r.sections))
       const met = z.aan && typeof t?.toernooi === 'string' ? { ...r, sections: metZin(r.sections, t.toernooi) } : r
 
       const drempel = await leesKetenDrempel($)
@@ -2367,6 +2585,21 @@ export const register: Register = on => {
         const isWijziging = e.tool === 'Edit' || e.tool === 'Write' || e.tool === 'NotebookEdit'
         if (isWijziging && !alleenBeeld.has(k)) tekstGelezen.add(k)
         const deel = e as unknown as { offset?: unknown; limit?: unknown }
+        // a whole Read of a solution (or of the keten text file) by the loop that made the chain read takes back what it counted
+        if (e.tool === 'Read' && deel.offset === undefined && deel.limit === undefined) {
+          const draad = draadNaam(e.agentId)
+          const hits = ketenBron.filter(b => b.draad === draad && (b.isMap ? k.startsWith(`${b.pad}/`) : k === b.pad))
+          const sleutels = [...new Set(hits.map(b => b.sleutel))]
+          let terug = 0
+          for (const s of sleutels) {
+            if (beeldGeteld.has(s)) terug++
+            await beeldTerug($, s)
+          }
+          const blijft = ketenBron.filter(b => !sleutels.includes(b.sleutel))
+          ketenBron.length = 0
+          ketenBron.push(...blijft)
+          if (terug > 0) void ketenLog($, { k: 'terug', delen: terug })
+        }
         if (alleenBeeld.has(k) && e.tool === 'Read' && deel.offset === undefined && deel.limit === undefined) {
           alleenBeeld.delete(k) // read whole as text after all: that image saved less or nothing
           await beeldTerug($, k)
@@ -2417,6 +2650,12 @@ export const register: Register = on => {
 
   // Agents of one kind started together: the first writes the cache, the others follow a few seconds later and read it.
   const starts = new Map<string, { eerste: number; laatst: number }>()
+  on('agent.report', async ($, e, next) => {
+    const r = await next(e)
+    const tekst = await verslag($, e, r).catch(() => null)
+
+    return tekst === null ? r : { ...r, text: tekst }
+  })
   on('agent.spawn', async ($, e, next) => {
     let wacht = 0 // ms this start waited, so that the first of its kind could write the cache
     const gestart = await (async () => {
@@ -2773,8 +3012,8 @@ export const register: Register = on => {
     return { result: kop, content: [{ type: 'text', text: kop }, ...beelden] } as never
   })
 
-  // keten: begin. De keten (bèta): het werk van schrijvers als één dicht beeld. Telt nergens mee in de besparing of de afrekening:
-  // alleen een regel in LeanMap/keten.jsonl en het logboek (audit B57 bewaakt dat hier geen telBeeld of boek staat).
+  // keten: begin. De keten (bèta): het werk van schrijvers als één dicht beeld. Alleen het beeld-deel telt, als beeld (beeld-tel, actie 'keten').
+  // Goedkopere schrijvers tellen nooit, en er wordt niets geboekt of afgerekend (audit B60 bewaakt dat).
   on('tool.run', { tool: KETEN_TOOL }, async ($, e) => {
     const i = e as unknown as { oplossingen?: unknown; toetsen?: unknown; tool_use_id: string }
     if (!(await leesKeten($))) return { deny: 'The chain (keten) is off. Read the work with Read.' }
@@ -2782,11 +3021,13 @@ export const register: Register = on => {
     if (lijst.length === 0) return { deny: 'oplossingen is missing: give a list of { naam, pad }.' }
     const start = await $.clock.now().catch(() => 0)
     const delen: { naam: string; tekst: string }[] = []
+    const mappen: boolean[] = [] // per solution: read as a folder (git diff) rather than as a file
     for (const o of lijst) {
       // een bestand, anders een map met git: de diff tegen HEAD en de nieuwe bestanden erachter
       const bestand = await $.fs.read(o.pad).catch(() => null)
       if (typeof bestand === 'string') {
         delen.push({ naam: o.naam, tekst: bestand })
+        mappen.push(false)
         continue
       }
       const diff = await $.process.run(['git', '-C', o.pad, '-c', 'core.quotePath=false', 'diff', 'HEAD', '--', '.'], { timeoutMs: 20_000 }).catch(() => null)
@@ -2798,6 +3039,7 @@ export const register: Register = on => {
         tekst += `\n+++ nieuw bestand ${f}\n${t.split('\n').map(r => `+${r}`).join('\n')}\n`
       }
       delen.push({ naam: o.naam, tekst: tekst || '(geen wijzigingen)' })
+      mappen.push(true)
     }
     const uniek = ontdubbel(delen)
     const samen = ketenTekst(uniek)
@@ -2818,6 +3060,35 @@ export const register: Register = on => {
     }
     const lijstTekst = isToetsen ? '' : letterlijk(samen)
     const tekstTokens = Math.ceil(samen.length / TEKENS_PER_TOKEN)
+    const kopTekst =
+      `${beeldKop(pad, 1, u)} ${lijst.length} solution${lijst.length > 1 ? 's' : ''}${uniek.length < lijst.length ? ` (${uniek.length} different; equal ones shown once)` : ''}, each under a header "===== OPLOSSING n: naam =====".` +
+      (isToetsen ? ' Tests check the work: small misreadings are caught there.' : ' No tests: the exact numbers, strings and signs per line of the image follow as text; trust those over the image.') +
+      ' Afterwards report with keten_uitslag.'
+    // The image counts as a saving, like beeld: per unique solution, in the same counter and action 'keten'. Only with absolute paths
+    // (a Read takes a part back by its path) and while the remembered list stays small; otherwise nothing is counted.
+    const telling = ketenTelling(uniek, u.tokens, kopTekst.length, lijstTekst ? ('Exact, per line:\n' + lijstTekst).length : 0, u.volgende)
+    const boekt = uniek.map((x, i) => ({ x, d: telling[i] })).filter(b => b.d !== undefined && b.d.voor > 0)
+    const beslag = boekt.reduce((n, b) => n + 2 + b.x.gelijk.length, 0)
+    const absoluut = lijst.every(o => /^(?:[A-Za-z]:)?[\\/]/.test(o.pad))
+    const teltMee = absoluut && ketenBron.length + beslag <= 2000 ? boekt : []
+    const draad = draadNaam((e as unknown as { agentId?: string }).agentId)
+    let geteld = 0
+    let telVoor = 0
+    let telNa = 0
+    for (const { x, d } of teltMee) {
+      if (!d) continue
+      const sleutel = `keten:${naam}:${x.n}`
+      await telBeeld($, sleutel, d.voor, d.na, 'keten')
+      geteld++
+      telVoor += Math.ceil(d.voor / 2.05)
+      telNa += Math.ceil(d.na / 2.05)
+      // the solution itself and every solution equal to it: a whole Read of any of them takes this part back
+      for (const g of [x.n, ...x.gelijk]) {
+        const o = lijst[g - 1]
+        if (o) ketenBron.push({ draad, pad: padSleutel(o.pad.replace(/[\\/]+$/, '')), isMap: mappen[g - 1] === true, sleutel })
+      }
+      ketenBron.push({ draad, pad: padSleutel(pad), isMap: false, sleutel })
+    }
     await ketenLog($, {
       k: 'gelezen',
       ...basis,
@@ -2829,16 +3100,15 @@ export const register: Register = on => {
       paginas: u.paginas.length,
       volgende: u.volgende,
       ms,
+      geteld,
+      telVoor,
+      telNa,
     })
     const beelden: { type: string; [veld: string]: unknown }[] = []
     for (const p of u.paginas) {
       const b = (await $.fs.read(p, { as: 'bytes' })) as { base64: string }
       beelden.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.base64 } })
     }
-    const kopTekst =
-      `${beeldKop(pad, 1, u)} ${lijst.length} solution${lijst.length > 1 ? 's' : ''}${uniek.length < lijst.length ? ` (${uniek.length} different; equal ones shown once)` : ''}, each under a header "===== OPLOSSING n: naam =====".` +
-      (isToetsen ? ' Tests check the work: small misreadings are caught there.' : ' No tests: the exact numbers, strings and signs per line of the image follow as text; trust those over the image.') +
-      ' Afterwards report with keten_uitslag.'
 
     return { result: kopTekst, content: [{ type: 'text', text: kopTekst }, ...beelden, ...(lijstTekst ? [{ type: 'text', text: `Exact, per line:\n${lijstTekst}` }] : [])] } as never
   })
@@ -2889,6 +3159,14 @@ export const register: Register = on => {
     }
     const nu = await leesVers($)
     void zetVenster($).catch(() => undefined) // not awaited: the start of a session does not wait for it; off puts back the window there was
+    // trial cache5m (cache5.ts): off unless LeanMap/cache5m holds 1; logged at each start while on
+    if (await leesCache5($)) {
+      const c5 = await zetCache5($, (e as { agentId?: string }).agentId === undefined, await leesWarm($)).catch(() => undefined)
+      if (c5) {
+        eigen5 = c5.eigen5
+        await logRegel($, { k: 'cache5', was: c5.was, gezet: c5.gezet, ...(c5.reden !== '' ? { reden: c5.reden } : {}) })
+      }
+    }
     await update($, uit, () => nu)
     await ververs($).catch(() => false)
     await beginDelen($).catch(() => undefined)
@@ -2899,7 +3177,14 @@ export const register: Register = on => {
     if (beeldTool) void logRegel($, promptRegel(undefined, 'beeld-tool', BEELD_TEKST.length + JSON.stringify(BEELD_SCHEMA).length))
     void eersteStart($).catch(() => undefined)
     // the balance first (it may say the welcome was had), then the welcome; neither is waited for
-    void haalStand($).catch(() => undefined).then(() => vraagWelkom($)).catch(() => undefined)
+    const start = haalStand($)
+      .catch(() => undefined)
+      .then(() => vraagWelkom($))
+      .catch(() => undefined)
+      .finally(() => {
+        if (tegoedStart === start) tegoedStart = null
+      })
+    tegoedStart = start
     void perVerzoekBij($).catch(() => undefined)
     void kijkVersie($).catch(() => undefined)
     if (!nu) await hervat($).catch(() => undefined)
@@ -3653,15 +3938,15 @@ export const register: Register = on => {
             ),
             <Box flexDirection="column">
               <Box>
-                {[0, 1, 2, 3].map(n => (
+                {[0, 1, 2, 3, 8, WARM_MEEST].map(n => (
                   <Button key={`warm-${n}`} {...optie(warmMax === n, n === 0 ? tr('uit', 'off') : tr(`${n} keer`, `${n} ${n === 1 ? 'time' : 'times'}`))} onPress={() => schrijf('warmhouden', String(n))} />
                 ))}
               </Box>
             </Box>,
             <Text dimColor>
               {tr(
-                'Na een uur stilte wordt de hele chat opnieuw naar de cache geschreven. Vlak daarvoor leest de plugin de chat een keer (3 tot 5 cent), zodat het uur opnieuw ingaat. Berekend op je verbruik: bij 2 keer ongeveer $56 per week minder; nog niet nagemeten. Kom je niet terug, dan zijn de leesverzoeken voor niets. Hoort erbij: een hulpagent die in de shell op iets wacht, wacht in stukken van 230 seconden, zodat zijn cache van 5 minuten niet verloopt.',
-                'After an hour of silence the whole chat is written to the cache again. Just before that the plugin reads the chat once (3 to 5 cents), so the hour starts over. Calculated on your usage: at 2 times about $56 a week less; not yet measured afterwards. If you do not come back, the reads were for nothing. Part of it: a subagent waiting for something in the shell waits in steps of 230 seconds, so its 5-minute cache does not lapse.',
+                `Na een uur stilte wordt de hele chat opnieuw naar de cache geschreven. Vlak daarvoor leest de plugin de chat een keer, zodat het uur opnieuw ingaat: elke lezing houdt de chat bijna een uur langer warm, ${WARM_MEEST} keer is ruim 15 uur. Een lezing kost een tachtigste tot een twintigste van opnieuw schrijven (prijslijst, per model); ook ${WARM_MEEST} lezingen kosten dus minder dan één keer opnieuw schrijven. Kom je niet terug, dan zijn de leesverzoeken voor niets. Hoort erbij: een hulpagent die in de shell op iets wacht, wacht in stukken van 230 seconden, zodat zijn cache van 5 minuten niet verloopt.`,
+                `After an hour of silence the whole chat is written to the cache again. Just before that the plugin reads the chat once, so the hour starts over: each read keeps the chat warm for almost an hour more, ${WARM_MEEST} times is over 15 hours. A read costs an eightieth to a twentieth of writing the chat again (price list, by model), so even ${WARM_MEEST} reads cost less than writing it once. If you do not come back, the reads were for nothing. Part of it: a subagent waiting for something in the shell waits in steps of 230 seconds, so its 5-minute cache does not lapse.`,
               )}
             </Text>,
             'warm',
