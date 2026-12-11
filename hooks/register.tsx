@@ -13,7 +13,7 @@ import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
-import { afrekening, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
+import { afrekening, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesUitbetaalUit, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
 import type { StandFout, StandUit, Tegoed } from './tegoed'
 import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
@@ -21,7 +21,7 @@ import { staatAan, zetAan } from './bijwerk'
 import { STAFFEL } from './staffel'
 import { AANDEEL } from './spaar'
 import type { Echt } from './tegoed'
-import { type DagPost, drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilVan, verschilWaar, vensterTerugUsd } from './perverzoek'
+import { type DagPost, drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilWaar, vensterTerugUsd } from './perverzoek'
 import type { Functie } from './licentie'
 import { forkKost, gered, gezien, leesKost, leesMax, magWarm, waaromNiet, wachtMs, WARM_MEEST } from './warm'
 import type { Laatste, WarmNiet } from './warm'
@@ -312,7 +312,7 @@ const openHier = async ($: EngineInterface): Promise<ReadonlySet<string>> => {
   const tekst = JSON.stringify({ open: lijst })
   if (zeker && tekst !== openGeschreven) {
     openGeschreven = tekst
-    await $.fs.write(`${await map($)}/LeanMap/open.json`, tekst).catch(() => undefined)
+    await $.fs.write(`${await map($)}/LeanMap/open${await eigen($)}.json`, tekst).catch(() => undefined)
   }
 
   return openCache.open
@@ -327,7 +327,9 @@ const magHier = async ($: EngineInterface, f: Functie) => {
 /** Off for this feature: the whole saver switched off, or the feature not open (no credit, no licence). */
 const uitVoor = async ($: EngineInterface, f: Functie) => (await lees($)) || !(await magHier($, f))
 // Credit bought in advance (tegoed.ts): opens the paid features while there is any; each counted saving takes its share off.
-const tegoedPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed.json`
+// Per Claude account (eigen, as verbruik and abo): the balance at the server is the account's, and its proof only counts for that
+// account. One file for two accounts made each chat reject the other's balance: $0 and the technique off (11 Dec, two accounts).
+const tegoedPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed${await eigen($)}.json`
 const tekstenPad = async ($: EngineInterface) => `${await map($)}/LeanMap/teksten.json`
 // Another chat may be writing the credit file at the very moment this one reads it: after a reload of the plugin all chats start
 // together and each writes the balance it fetched. A plain write is not one step, so a reader can find the file empty or cut off
@@ -485,6 +487,7 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   if (uit === null || uit === 'anders') return
   const { voor, r } = uit
   openWeg()
+  if (r.tegoed.v === 2 && (r.tegoed.lokaalAf ?? 0) > 0) await afTijden($)
   if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf, afNietVoor)) void stuurAf($).catch(() => undefined)
   const na = saldo(r.tegoed)
   if (!r.isOp && voor >= BIJNA_OP && na < BIJNA_OP && na > 0) $.ui.toast(tr(`tokensaver.ai: je tegoed is bijna op (nog ${dollar(na)}). Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is nearly used up (${dollar(na)} left). Buy credit: ${koopAdres()}`))
@@ -505,6 +508,19 @@ const koop = async ($: EngineInterface) => {
 let laatstAf = 0
 /** Until when the server said to wait after it refused a send for being too soon (429 with wacht, in seconds). */
 let afNietVoor = 0
+/** The last send and the server's wait, shared by every chat on this computer: the server counts per computer, and with ten chats
+ * open each keeping its own wait still sent ten times as often (10 Dec: 1018 refusals on 0.61.8). */
+const afTijdPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed-af${await eigen($)}.json`
+const afTijden = async ($: EngineInterface) => {
+  try {
+    const j = JSON.parse(await $.fs.read(await afTijdPad($))) as { laatst?: unknown; nietVoor?: unknown }
+    const nu = await $.clock.now()
+    if (typeof j.laatst === 'number') laatstAf = Math.max(laatstAf, Math.min(j.laatst, nu))
+    if (typeof j.nietVoor === 'number') afNietVoor = Math.max(afNietVoor, Math.min(j.nietVoor, nu + 3600_000))
+  } catch {}
+}
+const bewaarAfTijden = async ($: EngineInterface) =>
+  $.fs.write(await afTijdPad($), JSON.stringify({ laatst: laatstAf, nietVoor: afNietVoor })).catch(() => undefined)
 let standBezig = false
 let verlopenGemeld = false
 let teVeelGemeld = false
@@ -572,7 +588,7 @@ const haalStand = async ($: EngineInterface) => {
       // the v1 file is kept as it was; what was taken off meanwhile stays taken off here (naarV2, on the file as it is now)
       const tekst = await $.fs.read(pad).catch(() => '')
       if (leesTegoed(tekst).v === 1) {
-        await $.fs.write(`${await map($)}/LeanMap/tegoed.v1.json`, tekst)
+        await $.fs.write(`${await map($)}/LeanMap/tegoed${await eigen($)}.v1.json`, tekst)
         await wijzigTegoed($, x => (x.v === 1 ? naarV2(x, u) : null))
         openWeg()
       }
@@ -583,7 +599,7 @@ const haalStand = async ($: EngineInterface) => {
       if (leesTegoed(tekst).v === 1) {
         // no credit yet on this computer (v1 without codes): the account model from now on; an existing file is kept as it was.
         // A code that came in meanwhile (typed in another chat) is not on the account: the file stays v1 and the next start moves it.
-        if (tekst) await $.fs.write(`${await map($)}/LeanMap/tegoed.v1.json`, tekst)
+        if (tekst) await $.fs.write(`${await map($)}/LeanMap/tegoed${await eigen($)}.v1.json`, tekst)
         await wijzigTegoed($, x => (x.v === 2 ? pasStandToe(x, u) : x.codes.some(c => c.bewijs) ? null : naarV2(x, u)))
         openWeg()
       } else await neemStand($, u)
@@ -608,10 +624,14 @@ const stuurAf = async ($: EngineInterface, einde = false) => {
   const t = await leesTegoedRuw($)
   if (t.v !== 2 || !t.stand || !((t.lokaalAf ?? 0) > 0)) return
   laatstAf = await $.clock.now()
+  await bewaarAfTijden($)
   const pad = await tegoedPad($)
   const u = await tegoedNode($, 'af', pad, await vandaag($))
   if (u.stand !== undefined) await neemStand($, u as StandUit)
-  else if ((u as StandFout).wacht !== undefined) afNietVoor = laatstAf + Math.max(0, Math.min((u as StandFout).wacht as number, 3600)) * 1000
+  else if ((u as StandFout).wacht !== undefined) {
+    afNietVoor = laatstAf + Math.max(0, Math.min((u as StandFout).wacht as number, 3600)) * 1000
+    await bewaarAfTijden($)
+  }
   if (u.stand === undefined && einde && (u as StandFout).wacht !== undefined) {
     const w = await tegoedNode($, 'tegoedstand', pad, await vandaag($), await overzichtArg($))
     if (w.stand !== undefined) await neemStand($, w as StandUit)
@@ -622,6 +642,7 @@ const onderhoudTegoed = async ($: EngineInterface) => {
   const t = await leesTegoedHier($)
   if (t.v !== 2) return
   const nu = await $.clock.now()
+  if ((t.lokaalAf ?? 0) > 0) await afTijden($)
   if (moetAfsturen(t, nu, laatstAf, afNietVoor)) return stuurAf($)
   if (t.verlopen && nu - laatstAf >= 5 * 60_000) {
     laatstAf = nu
@@ -761,11 +782,12 @@ const leesDenk = async ($: EngineInterface) => {
 const denkTekst = (g: string) =>
   g ? tr(`Hulpagents denken hoogstens op niveau ${g === 'low' ? 'laag' : 'middel'}.`, `Subagents think at level ${g} at most.`) : tr('Hulpagents denken op het gevraagde niveau.', 'Subagents think at the level asked for.')
 const vrij = new Set<string>() // forks and teammates: they think as they were asked
-// What was really used, per day: counted here from each answered request and added to LeanMap/verbruik.json, one file for all chats.
+// What was really used, per day: counted here from each answered request and added to LeanMap/verbruik.json (per account, see eigen), one file for all chats of that account.
 // The settings page calculates from it what a limit would have saved.
 let teller: Boek = leegBoek()
 let tellerVuil = false
-const boekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/verbruik.json`
+// per account, as the other counters: the limit percentage it is calibrated against is the account's own
+const boekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/verbruik${await eigen($)}.json`
 // the person's own day, not UTC: in the Netherlands the hour after midnight belonged to yesterday
 const dagVan = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 const vandaag = async ($: EngineInterface) => dagVan(await $.clock.now())
@@ -1167,6 +1189,24 @@ const leesSpaar = async ($: EngineInterface): Promise<SpaarBoek | null> => {
     return null
   }
 }
+// The savings books of the other accounts on this computer (bespaard.json and bespaard-<account>.json, without this account's own),
+// for the one table that compares with the per-request look-back, which is over all accounts too. Never for the credit share.
+const leesSpaarAnderen = async ($: EngineInterface): Promise<SpaarBoek[]> => {
+  const m = `${await map($)}/LeanMap`
+  const zelf = (await spaarPad($)).split('/').pop()
+  const namen = (await $.fs.list(m).catch(() => [])).filter(x => x.kind === 'file' && /^bespaard(-[0-9a-f]{16})?\.json$/.test(x.name) && x.name !== zelf)
+  const uit: SpaarBoek[] = []
+  for (const x of namen) {
+    try {
+      const b = schoonSpaar(JSON.parse(await $.fs.read(`${m}/${x.name}`)) as unknown)
+      if (b) uit.push(b)
+    } catch {
+      // unreadable or busy: left out, the table then holds less, never more
+    }
+  }
+
+  return uit
+}
 const bewaarSpaar = async ($: EngineInterface) => {
   if (!spaarVuil) return
   const erbij = spaar
@@ -1308,9 +1348,9 @@ const voegOudeMapSamen = async ($: EngineInterface): Promise<void> => {
       }).catch(() => false),
       await samenEen($, {
         wat: 'verbruik',
-        bron: `${plat}/verbruik.json`,
-        doel: `${pak}/verbruik.json`,
-        merk: `${pak}/samen-verbruik`,
+        bron: `${plat}/verbruik${bronAchter}.json`,
+        doel: `${pak}/verbruik${doelAchter}.json`,
+        merk: `${pak}/samen-verbruik${merk === 'geen' ? '' : `-${merk}`}`,
         geldig: o => (isBoek(o) ? o : null),
         leeg: leegBoek,
         voeg: voegSamen,
@@ -1321,8 +1361,8 @@ const voegOudeMapSamen = async ($: EngineInterface): Promise<void> => {
     // never reaches the chat: the next start tries again
   }
 }
-// The subscription: its price and how many dollars of API value make one percent of the weekly limit (LeanMap/abo.json).
-const aboPad = async ($: EngineInterface) => `${await map($)}/LeanMap/abo.json`
+// The subscription: its price and how many dollars of API value make one percent of the weekly limit (LeanMap/abo.json, per account as the limit is).
+const aboPad = async ($: EngineInterface) => `${await map($)}/LeanMap/abo${await eigen($)}.json`
 const leesAbo = async ($: EngineInterface): Promise<Abo> => {
   await leesBron($).catch(() => '')
   let a = leegAbo()
@@ -1899,12 +1939,22 @@ const ketenStart = async ($: EngineInterface, drempel: string) => {
     // the log never stands in the way of the session
   }
 }
-const ketenZinLog = async ($: EngineInterface, drempel: string, tekens: number) => {
+/** A local trial addition to the chain instruction, to test a new wording on this computer before the server sends it:
+ *  LeanMap/keten-proef.txt, at most 4000 characters, put behind the server's signed instruction; '' when the file is absent.
+ *  It only works with the signed instruction (so with credit), and the log says how long it was. */
+const leesKetenProef = async ($: EngineInterface): Promise<string> =>
+  String((await $.fs.read(`${await map($)}/LeanMap/keten-proef.txt`).catch(() => '')) ?? '')
+    .trim()
+    .slice(0, 4000)
+const ketenZinLog = async ($: EngineInterface, drempel: string, tekens: number, proef = 0) => {
   try {
     const sleutel = `${await chatId($).catch(() => '')}|${drempel}`
     if (ketenZinGelogd.has(sleutel)) return
     ketenZinGelogd.add(sleutel)
-    await ketenLog($, { k: 'zin', drempel, tekens })
+    // which surfaces the session draws on at this moment (empty in a plain -p run): measured first, so that the chain can later
+    // stay off where nobody wakes the model after a background subagent; kinds only
+    const vlakken = await $.session.surfaces().then(v => v.map(x => logSoort(String(x), 12)).sort().join('+'), () => 'fout')
+    await ketenLog($, { k: 'zin', drempel, tekens, ...(proef ? { proef } : {}), vlakken: vlakken || 'geen' })
   } catch {
     // the log never stands in the way of the prompt
   }
@@ -2048,7 +2098,16 @@ let beeldKeuzeNu: '' | '1' | '2' = '' // which models: '1' Fable, '2' Fable and 
 let tekenend = 0
 const hulpModel = new Map<string, string>() // subagent -> the model its last request ran on
 const stappen = new Map<string, number>() // chat or subagent -> its number of requests so far
-const beurtBegin = new Map<string, number>() // chat or subagent -> its number of requests when its turn began
+const beurtBegin = new Map<string, number>()
+// The chain's own measurement: output tokens and dollars per chat or subagent since its turn began ('' = the main chat), and what
+// happened with the chain in the main chat's turn. Numbers only; written to keten.jsonl at 'hulpklaar' and as one 'beurt' line.
+const ketenSom = new Map<string, { n: number; uit: number; usd: number }>()
+const ketenBeurtLeeg = () => ({ hulp: 0, hulpVerzoeken: 0, hulpUit: 0, hulpUsd: 0, hulpMs: 0, hulpFout: 0, gelezen: 0, leesFout: 0 })
+let ketenBeurt = ketenBeurtLeeg()
+const ketenTel = (agent: string, uit: number, usd: number | null) => {
+  const s = ketenSom.get(agent) ?? { n: 0, uit: 0, usd: 0 }
+  ketenSom.set(agent, { n: s.n + 1, uit: s.uit + uit, usd: s.usd + (usd ?? 0) })
+} // chat or subagent -> its number of requests when its turn began
 const sporen = new Map<string, Spoor>() // chat or subagent -> its last request with a shell command (samen.ts)
 const alleenBeeld = new Set<string>() // files this chat read as images only: a change waits for a Read of the lines
 // What each file read as images added to the image counter (characters as text, as images): a Read of it as text afterwards takes
@@ -2430,6 +2489,7 @@ export const register: Register = on => {
       } catch {
         // counting never stands in the way of the answer
       }
+    if (r?.usage) ketenTel(e.agentId ?? '', r.usage.output_tokens ?? 0, kosten(r.usage.model, r.usage))
     if (r?.usage)
       try {
         await logRegel(
@@ -2510,9 +2570,10 @@ export const register: Register = on => {
       if (!drempel) return met
       const kz = ketenZin(drempel, t)
       if (!kz) return met
-      void ketenZinLog($, drempel, kz.length)
+      const proef = await leesKetenProef($).catch(() => '')
+      void ketenZinLog($, drempel, kz.length, proef.length)
 
-      return { ...met, sections: metKetenZin(met.sections, kz) }
+      return { ...met, sections: metKetenZin(met.sections, proef ? `${kz} ${proef}` : kz) }
     } catch {
       return r
     }
@@ -2709,9 +2770,15 @@ export const register: Register = on => {
           ...(e.background ? { achtergrond: 1 } : {}),
           ...(wacht > 0 ? { wacht } : {}),
         })
+    } catch {
+      // the log book never stands in the way of the subagent
+    }
+    try {
       // the chain's own log, while the chain is on: which subagents it started, on which model
       if (gestart.agentId && (await leesKeten($))) {
         ketenHulp.add(gestart.agentId)
+        ketenSom.delete(gestart.agentId)
+        ketenBeurt.hulp++
         void ketenLog($, {
           k: 'hulp',
           d: draadNaam(gestart.agentId),
@@ -2723,7 +2790,7 @@ export const register: Register = on => {
         })
       }
     } catch {
-      // the log book never stands in the way of the subagent
+      // the chain's log never stands in the way of the subagent
     }
 
     return gestart
@@ -3054,6 +3121,7 @@ export const register: Register = on => {
     const isToetsen = i.toetsen === true
     const basis = { stand: ketenStand(lijst.length), n: lijst.length, uniek: uniek.length, toetsen: isToetsen }
     if (!u) {
+      ketenBeurt.leesFout++
       void ketenLog($, { k: 'fout', ...basis, ms, exit: r.exitCode })
 
       return { deny: `No image could be made (${(r.stderr || r.stdout).trim().slice(-200) || 'python or Pillow missing'}). Read ${pad} with Read.` }
@@ -3089,6 +3157,7 @@ export const register: Register = on => {
       }
       ketenBron.push({ draad, pad: padSleutel(pad), isMap: false, sleutel })
     }
+    ketenBeurt.gelezen++
     await ketenLog($, {
       k: 'gelezen',
       ...basis,
@@ -3406,8 +3475,27 @@ export const register: Register = on => {
     try {
       const b = e.agentId ? null : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown ?? null, () => null)
       await logRegel($, beurtRegel({ draad: draadNaam(e.agentId), ms: e.durationMs, reden: e.reason, verzoeken: (stappen.get(e.agentId ?? '') ?? 0) - (beurtBegin.get(e.agentId ?? '') ?? 0), b }))
-      if (e.agentId && ketenHulp.has(e.agentId))
-        void ketenLog($, { k: 'hulpklaar', d: draadNaam(e.agentId), ms: Math.round(e.durationMs ?? 0), reden: logSoort(e.reason, 30), verzoeken: (stappen.get(e.agentId) ?? 0) - (beurtBegin.get(e.agentId) ?? 0) })
+      if (e.agentId && ketenHulp.has(e.agentId)) {
+        const som = ketenSom.get(e.agentId) ?? { n: 0, uit: 0, usd: 0 }
+        const ms = Math.round(e.durationMs ?? 0)
+        const goed = e.reason === 'answer'
+        ketenBeurt.hulpVerzoeken += som.n
+        ketenBeurt.hulpUit += som.uit
+        ketenBeurt.hulpUsd += som.usd
+        ketenBeurt.hulpMs += ms
+        if (!goed) ketenBeurt.hulpFout++
+        ketenSom.delete(e.agentId)
+        void ketenLog($, { k: 'hulpklaar', d: draadNaam(e.agentId), ms, reden: logSoort(e.reason, 30), verzoeken: (stappen.get(e.agentId) ?? 0) - (beurtBegin.get(e.agentId) ?? 0), uit: som.uit, usd: r6(som.usd) })
+      }
+      if (!e.agentId) {
+        // one line per turn of the main chat in which the chain did something: what the main model and the writers cost, and what went wrong
+        const b = ketenBeurt
+        const hoofd = ketenSom.get('') ?? { n: 0, uit: 0, usd: 0 }
+        ketenBeurt = ketenBeurtLeeg()
+        ketenSom.delete('')
+        if (b.hulp > 0 || b.gelezen > 0 || b.leesFout > 0)
+          void ketenLog($, { k: 'beurt', ms: Math.round(e.durationMs ?? 0), reden: logSoort(e.reason, 30), hoofdVerzoeken: hoofd.n, hoofdUit: hoofd.uit, hoofdUsd: r6(hoofd.usd), hulp: b.hulp, hulpVerzoeken: b.hulpVerzoeken, hulpUit: b.hulpUit, hulpUsd: r6(b.hulpUsd), hulpMs: b.hulpMs, hulpFout: b.hulpFout, gelezen: b.gelezen, leesFout: b.leesFout })
+      }
     } catch {
       // the log book never stands in the way of the answer
     }
@@ -3490,7 +3578,10 @@ export const register: Register = on => {
     const nu = { hulpmodel: (await leesGrens($)) as '' | 'opus' | 'sonnet', hulpdenken: (await leesDenk($)) as '' | 'medium' | 'low' }
     const boekNu = voegSamen(await leesBoek($), teller)
     const x = beeld(boekNu, await vandaag($))
-    const sb = spaarBeeld(voegSpaar(await toonSpaar($), spaar), await vandaag($))
+    const sbBoek = voegSpaar(await toonSpaar($), spaar)
+    const sb = spaarBeeld(sbBoek, await vandaag($))
+    // all accounts on this computer together: only for the table beside the per-request look-back, which is over all accounts too
+    const sbAlle = spaarBeeld((await leesSpaarAnderen($).catch(() => [])).reduce(voegSpaar, sbBoek), await vandaag($))
     const abo = await leesAbo($)
     const bron = await leesBron($)
     const lic = await licentie($)
@@ -3503,18 +3594,16 @@ export const register: Register = on => {
     const pvTekst = perVerzoekTekst(pvRuw)
     const pv = perVerzoekDelen(pvRuw)
     const pvVerschil = perVerzoekVerschil(pvRuw)
+    // the 100% of the savings card: what the requests since the start would have cost at the price per request before the plugin
+    const pvBetaald = pvRuw?.na.usd ?? 0
+    const pvZonder = pvBetaald + pvVerschil
+    const vanZonder = (n: number) => (pvZonder > 0 ? `${Math.round((100 * n) / pvZonder)}%` : '')
     // compacting earlier, looked back on over the chats since the plugin (calculated), and the part of it the live count did not hold
     const vensterTerug = vensterTerugUsd(pvRuw, sb.sinds)
     const vensterExtra = Math.max(0, vensterTerug - (sb.totaal.onderdeel.venster ?? 0))
     const pvWaar = verschilWaar(pvRuw)
     const pvHulp = hulpDeel(pvRuw)
     // today and the last 7 days in the measure of the big amount: the day book's requests at the old price per request, minus their cost
-    const postenVan = (isDag: (d: string) => boolean): DagPost[] =>
-      Object.entries(boekNu.dag)
-        .filter(([d]) => isDag(d))
-        .flatMap(([, k]) => Object.entries(k).map(([sleutel, q]) => ({ model: sleutel.split('|')[1] ?? '', n: q.n, usd: q.usd, s1: q.s1, t1: q.t1 })))
-    const pvVandaag = verschilVan(pvRuw, postenVan(d => d === dagNu))
-    const pvWeek = verschilVan(pvRuw, postenVan(d => d <= dagNu && (Date.parse(dagNu) - Date.parse(d)) / 864e5 < 7))
     const beeldTel = await leesBeeldTel($)
     const dezeVersie = await eigenVersie($)
     const huisMap = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
@@ -3594,29 +3683,32 @@ export const register: Register = on => {
     const weekDeel = (n: number) => {
       const w = aboWaarde(abo, n)
 
-      return w ? tr(`evenveel als ${w.pct.toFixed(1).replace('.', ',')}% van je weeklimiet`, `worth ${w.pct.toFixed(1)}% of your weekly limit`) : ''
+      return w ? tr(`evenveel als ${w.pct.toFixed(1).replace('.', ',')}% van één weeklimiet`, `as much as ${w.pct.toFixed(1)}% of one weekly limit`) : ''
     }
     const delen = (v: Herkomst): [string, string] => {
       const alles = som(v)
       if (Math.abs(alles) < 0.005) return ['–', '']
 
       // the API value first, as the per-request comparison is in API prices too; the subscription share only beside it
-      return [dollar(alles), [tr('API-waarde', 'API value'), v.abo > 0 ? weekDeel(v.abo) : ''].filter(Boolean).join(' · ')]
+      return [dollar(alles), tr('API-waarde', 'API value')]
     }
     // a period: the live count of tokensaver's technique (the main measure), with the per-request comparison of the very same days beside it
-    const periode = (vak: Tijdvak, vergelijk: number | null): [string, string] => {
+    // a share of the weekly limit only beside the amount of one week: the limit is per week, so the total since the start gets none
+    const periode = (vak: Tijdvak, metWeek: boolean): [string, string] => {
       const geteld = som(vak.eigen)
-      const naast = vergelijk === null || Math.abs(vergelijk) < 0.005 ? '' : tr(`vergelijking per verzoek, zelfde dagen: ${dollar(vergelijk)}`, `per-request comparison, same days: ${dollar(vergelijk)}`)
 
-      return [Math.abs(geteld) < 0.005 ? '–' : dollar(geteld), naast]
+      return [Math.abs(geteld) < 0.005 ? '–' : dollar(geteld), metWeek && vak.eigen.abo > 0 ? weekDeel(vak.eigen.abo) : '']
     }
     // the savings card's rows: what is counted live, what is calculated afterwards, and with the per-request comparison what is left;
     // each row says which of the three it is, in words that need no explanation
-    const aantoonbaar = som(sb.totaal.eigen) + som(sb.totaal.instelling) + vensterExtra
+    // beside the look-back the rows are of all accounts together, as the look-back is: one measure in one table
+    const tb = pv && pvVerschil > 0 ? sbAlle : sb
+    const vensterRij = Math.max(0, vensterTerug - (tb.totaal.onderdeel.venster ?? 0))
+    const aantoonbaar = som(tb.totaal.eigen) + som(tb.totaal.instelling) + vensterRij
     const rest = pv ? pvVerschil - aantoonbaar : 0
     const spaarRijen: [string, string, number, string][] = [
-      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(sb.totaal.eigen), tr('live geteld', 'counted live')],
-      ...(vensterExtra >= 0.005 ? [['b-venster', tr('Door eerder samenvatten', 'By compacting earlier'), vensterExtra, tr('achteraf berekend', 'calculated afterwards')] as [string, string, number, string]] : []),
+      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(tb.totaal.eigen), tr('live geteld', 'counted live')],
+      ...(vensterRij >= 0.005 ? [['b-venster', tr('Door eerder samenvatten', 'By compacting earlier'), vensterRij, tr('achteraf berekend', 'calculated afterwards')] as [string, string, number, string]] : []),
       ...(rest >= 0.005 ? [['b-rest', tr('Rest van het verschil', 'Rest of the difference'), rest, tr('niet geteld', 'not counted')] as [string, string, number, string]] : []),
     ]
     const WAAR_NAAM: Record<'nieuw' | 'uit' | 'lees', [string, string]> = {
@@ -3871,6 +3963,29 @@ export const register: Register = on => {
                       .join(', ')}
                     .
                   </Text>
+                  {tegoedHier.ref && rij('t-ref', tr('Doorverwijzen', 'Refer'), tr(`https://tokensaver.ai/?ref=${tegoedHier.ref} — je krijgt 10% van elke storting als tegoed; verdiend ${usd(tegoedHier.verdiend ?? 0)}${(tegoedHier.wacht ?? 0) > 0 ? `; in afwachting ${usd(tegoedHier.wacht ?? 0)}` : ''}`, `https://tokensaver.ai/?ref=${tegoedHier.ref} — you get 10% of every deposit as credit; earned ${usd(tegoedHier.verdiend ?? 0)}${(tegoedHier.wacht ?? 0) > 0 ? `; pending ${usd(tegoedHier.wacht ?? 0)}` : ''}`))}
+                  {(tegoedHier.uitbetaalbaar ?? 0) > 0 && tegoedHier.aanvraag?.status !== 'aangevraagd' && (
+                    <Box>
+                      <Button
+                        key="uitbetaal"
+                        label={`${tr('Uitbetaling aanvragen', 'Request payout')} $${tegoedHier.uitbetaalbaar}`}
+                        onPress={async () => {
+                          const pad = await tegoedPad($)
+                          const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'uitbetaal', pad], { timeoutMs: 60_000 }).catch(() => null)
+                          const u = r ? leesUitbetaalUit(r.stdout) : { fout: tr('Uitbetaling aanvragen kon niet starten.', 'Requesting a payout could not start.') }
+                          if (!('aanvraag' in u)) {
+                            $.ui.toast(`tokensaver.ai: ${u.fout}`)
+                            return
+                          }
+                          const aanvraag = u.aanvraag
+                          await opTegoed<null>($, x => ({ nieuw: { ...x, aanvraag }, uit: null }))
+                          $.ui.toast(tr('Uitbetaling aangevraagd. Na controle hoor je het.', 'Payout requested. You will hear after the review.'))
+                        }}
+                      />
+                    </Box>
+                  )}
+                  {tegoedHier.aanvraag && rij('t-aanvraag', tr('Uitbetaling', 'Payout'), `$${usd(tegoedHier.aanvraag.usd)} · ${tegoedHier.aanvraag.status === 'aangevraagd' ? tr('aangevraagd', 'requested') : tegoedHier.aanvraag.status === 'goedgekeurd' ? tr('goedgekeurd', 'approved') : tr('geweigerd', 'refused')}`)}
+                  {tegoedHier.ref && <Text dimColor>{tr('Uitbetalen kan vanaf $100 vrijgekomen tegoed: hoogstens de helft, na controle.', 'Payout from $100 released credit: at most half, after review.')}</Text>}
                   {rij('t-bijladen', tr('Automatisch bijladen', 'Automatic top-up'), bijladenTekst(tegoedHier.bijladen))}
                   {tegoedHier.bijladen && (
                     <Box>
@@ -4249,21 +4364,19 @@ export const register: Register = on => {
             </Box>
             {pv && pvVerschil > 0 && (
               <Box marginTop={1} flexDirection="column">
-                <Text>
-                  {tr(
-                    `Tweede meting, anders gerekend: je verzoeken kostten samen ${dollar(pvVerschil)} minder dan als elk het gemiddelde van de 3 weken vóór de plugin had gekost${weekDeel(pvVerschil) ? ` (${weekDeel(pvVerschil)})` : ''}. Daarin zit ook wat niet live te tellen is.`,
-                    `Second measurement, worked out differently: your requests cost ${dollar(pvVerschil)} less in all than if each had cost the average of the 3 weeks before the plugin${weekDeel(pvVerschil) ? ` (${weekDeel(pvVerschil)})` : ''}. It also holds what cannot be counted live.`,
-                  )}
-                </Text>
+                <Text dimColor>{tr('Alle accounts op deze computer samen:', 'All accounts on this computer together:')}</Text>
+                {regel('b-zonder', tr('Zonder plugin', 'Without the plugin'), tr('berekend · 100%', 'calculated · 100%'), dollar(pvZonder))}
+                {regel('b-betaald', tr('Echt betaald', 'Really paid'), tr(`gemeten · ${vanZonder(pvBetaald)}`, `measured · ${vanZonder(pvBetaald)}`), dollar(pvBetaald))}
+                {regel('b-verschil', tr('Verschil', 'Difference'), vanZonder(pvVerschil), dollar(pvVerschil))}
               </Box>
             )}
             <Box marginTop={1} flexDirection="column">
-              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, soort, dollar(v))))}
+              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, pv && pvVerschil > 0 ? `${soort} · ${vanZonder(v)}` : soort, dollar(v))))}
               {pv && pvVerschil > 0 && rest >= 0.005 && (
                 <Text dimColor>
                   {tr(
-                    'Samen is dat de tweede meting. In de rest zit wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk, valt niet te zeggen.',
-                    'Together that is the second measurement. The rest holds what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
+                    'Niet geteld: wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk is niet te zeggen.',
+                    'Not counted: what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
                   )}
                 </Text>
               )}
@@ -4271,8 +4384,8 @@ export const register: Register = on => {
             <Box marginTop={1} flexDirection="column">
               {(
                 [
-                  ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), periode(sb.week, pv && pvVerschil > 0 ? pvWeek : null)],
-                  ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), periode(sb.vandaag, pv && pvVerschil > 0 ? pvVandaag : null)],
+                  ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), periode(sb.week, true)],
+                  ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), periode(sb.vandaag, false)],
                 ] as [string, string, [string, string]][]
               ).map(([k, l, [groot, klein]]) => regel(k, l, klein, groot))}
               {pv && regel('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), pv.van, pv.kop, 'success')}
@@ -4320,8 +4433,8 @@ export const register: Register = on => {
             <Text dimColor>
               {isOmgerekend
                 ? tr(
-                    'API-waarde: wat het via de API had gekost. "Evenveel als N% van je weeklimiet": zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
-                    'API value: what it would have cost through the API. "Worth N% of your weekly limit": that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
+                    'API-waarde: wat het via de API had gekost. "Evenveel als N% van één weeklimiet": zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
+                    'API value: what it would have cost through the API. "As much as N% of one weekly limit": that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
                   )
                 : tr('API-waarde: wat het via de API had gekost.', 'API value: what it would have cost through the API.')}
             </Text>
@@ -4336,8 +4449,8 @@ export const register: Register = on => {
             {pvTekst && (
               <Text dimColor>
                 {tr(
-                  `Kosten per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer.${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Rest van het verschil: wat overblijft na de live getelde en achteraf berekende delen. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen gecontroleerde test: het werk verschilt tussen de twee periodes, en een taak kan meer of minder verzoeken kosten dan vroeger, dus per taak kan het verschil anders uitvallen. De 5% gaat er niet over.`,
-                  `Cost per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer.${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Rest of the difference: what is left after the parts counted live and calculated afterwards. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself. A comparison, not a controlled test: the work differs between the two periods, and a task can take more or fewer requests than before, so per task the difference can come out otherwise. The 5% is not about it.`,
+                  `Kosten per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer, van alle accounts samen (een chatlog zegt niet van welk account het is).${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Rest van het verschil: wat overblijft na de live getelde en achteraf berekende delen. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen gecontroleerde test: het werk verschilt tussen de twee periodes, en een taak kan meer of minder verzoeken kosten dan vroeger, dus per taak kan het verschil anders uitvallen. De 5% gaat er niet over.`,
+                  `Cost per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer, of all accounts together (a chat log does not say which account it is).${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Rest of the difference: what is left after the parts counted live and calculated afterwards. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself. A comparison, not a controlled test: the work differs between the two periods, and a task can take more or fewer requests than before, so per task the difference can come out otherwise. The 5% is not about it.`,
                 )}
               </Text>
             )}

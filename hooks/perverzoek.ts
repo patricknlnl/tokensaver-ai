@@ -8,7 +8,8 @@ import { t } from './taal'
 /** Per kind of token: fresh input, cache writes, cache reads, output. */
 export type Vier = { in: number; schrijf: number; lees: number; uit: number }
 // deel: the dollars per kind; tok: the tokens per kind (both measured, together or not at all)
-export type Vak = { verzoeken: number; usd: number; context: number; hulp?: { verzoeken: number; usd: number }; deel?: Vier; tok?: Vier }
+// soort: per model and kind ('hoofd|opus', 'hulp|haiku'), so the same kind of work is compared
+export type Vak = { verzoeken: number; usd: number; context: number; hulp?: { verzoeken: number; usd: number }; deel?: Vier; tok?: Vier; soort?: Record<string, { verzoeken: number; usd: number }> }
 /** Compacting earlier, looked back on over the chats since the plugin (perverzoek.mjs vensterTerug), API value; calculated. */
 export type VensterTerug = { usd: number; compacties: number; verzoeken: number }
 export type PerVerzoek = {
@@ -22,10 +23,13 @@ export type PerVerzoek = {
 }
 /** Fewer requests than this in either period: too few to compare. */
 export const MIN_VERZOEKEN = 300
+/** Fewer requests of one kind before the plugin: too few to compare that kind. */
+export const MIN_SOORT = 50
 const isGetal = (n: unknown, min = 0) => typeof n === 'number' && Number.isFinite(n) && n >= min
+const isSoort = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(s => !!s && isGetal(s.verzoeken) && isGetal(s.usd))
 const isVak = (x: unknown): x is Vak => {
   const o = x as Partial<Vak> | null
-  return !!o && [o.verzoeken, o.usd, o.context].every(n => isGetal(n))
+  return !!o && [o.verzoeken, o.usd, o.context].every(n => isGetal(n)) && (o.soort === undefined || isSoort(o.soort))
 }
 const isHulp = (x: unknown) => {
   const o = x as Vak['hulp'] | null
@@ -61,19 +65,43 @@ export const leesPerVerzoek = (tekst: string): PerVerzoek | null => {
   }
 }
 const bedrag = (n: number) => dollar(n, 3)
+/** Per kind of work (same model and kind) what the requests since would have cost more at the old price; null when either side has no soort. */
+export const soortVerschil = (p: PerVerzoek | null): number | null => {
+  if (!p?.voor.soort || !p.na.soort) return null
+  const vs = p.voor.soort
+  let som = 0
+  for (const [k, na] of Object.entries(p.na.soort)) {
+    const voor = vs[k]
+    // too few before, or none since: left out
+    if (!voor || voor.verzoeken < MIN_SOORT || !(na.verzoeken > 0)) continue
+    som += na.verzoeken * (voor.usd / voor.verzoeken - na.usd / na.verzoeken)
+  }
+
+  return som
+}
 /** The two parts for the overview ('42% goedkoper', '$0,118 → $0,068'), or null when there is nothing fair to compare yet. */
 export const perVerzoekDelen = (p: PerVerzoek | null): { kop: string; van: string } | null => {
   if (!p || p.voor.verzoeken < MIN_VERZOEKEN || p.na.verzoeken < MIN_VERZOEKEN) return null
   const voor = p.voor.usd / p.voor.verzoeken
   const na = p.na.usd / p.na.verzoeken
   if (!(voor > 0)) return null
-  const minder = Math.round((1 - na / voor) * 100)
+  const v = soortVerschil(p)
+  // with soort: the share of what the same work would have cost at the old price
+  const minder = v === null ? Math.round((1 - na / voor) * 100) : p.na.usd + v > 0 ? Math.round((100 * v) / (p.na.usd + v)) : 0
 
-  return { kop: minder >= 0 ? t(`${minder}% goedkoper`, `${minder}% cheaper`) : t(`${-minder}% duurder`, `${-minder}% more expensive`), van: `${bedrag(voor)} → ${bedrag(na)}` }
+  return {
+    kop: minder >= 0 ? t(`${minder}% goedkoper`, `${minder}% cheaper`) : t(`${-minder}% duurder`, `${-minder}% more expensive`),
+    van: v === null ? `${bedrag(voor)} → ${bedrag(na)}` : t('zelfde model en soort vergeleken', 'same model and kind compared'),
+  }
 }
 /** What the requests since the plugin would have cost more at the old price per request (API value), or 0 when not comparable. */
-export const perVerzoekVerschil = (p: PerVerzoek | null) =>
-  !perVerzoekDelen(p) || !p ? 0 : Math.max(0, p.na.verzoeken * (p.voor.usd / p.voor.verzoeken - p.na.usd / p.na.verzoeken))
+export const perVerzoekVerschil = (p: PerVerzoek | null) => {
+  if (!perVerzoekDelen(p) || !p) return 0
+  const v = soortVerschil(p)
+  if (v !== null) return Math.max(0, v)
+
+  return Math.max(0, p.na.verzoeken * (p.voor.usd / p.voor.verzoeken - p.na.usd / p.na.verzoeken))
+}
 /** One entry of the day book (instel.ts Post) with its model: the requests, their API value, the tokens written for one hour. */
 export type DagPost = { model: string; n: number; usd: number; s1?: number; t1?: number }
 /**

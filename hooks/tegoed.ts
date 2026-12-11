@@ -37,16 +37,24 @@ export type Tegoed = {
   /** v2, unsigned, from the server: computers on the account; whether the account had its welcome credit. */
   computers?: number
   welkom?: boolean
+  /** v2, unsigned, from the server: the account's referral code (8 characters) and the dollars earned by referrals. */
+  ref?: string
+  verdiend?: number
+  /** v2, unsigned, from the server: dollars still pending (30 days or under review), dollars payable, and the payout request. */
+  wacht?: number
+  uitbetaalbaar?: number
+  aanvraag?: Aanvraag
   /** Costs (grondslag dollars) of a settlement without saving, not yet set off against a later saving; 0 or more. */
   kostOpen?: number
   /** v2, worked out (never stored): the proof's time has passed. */
   verlopen?: boolean
 }
 /** A balance signed by the server (ts2): dollars on the account, valid until `tot`, its number `n`, the proof itself. */
+export type Aanvraag = { usd: number; status: 'aangevraagd' | 'goedgekeurd' | 'geweigerd' }
 export type TegoedStand = { saldo: number; tot: string; n: number; bewijs: string }
 /** What hooks/tegoed.mjs prints after tegoedstand, af, migreer, welkom (v2): a new balance, or why not. `geen`: the server does not know
  * the account routes or cannot be reached (stay on v1). `teVeel`: a sixth computer on the account. */
-export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; vanN?: number; computers?: number; welkom?: boolean; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
+export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; vanN?: number; computers?: number; welkom?: boolean; ref?: string; verdiend?: number; wacht?: number; uitbetaalbaar?: number; aanvraag?: Aanvraag; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
 export type StandFout = { fout: string; geen: boolean; teVeel: boolean; klaar: boolean; wacht?: number; stand?: undefined }
 /** Send what was taken off here from this much on, or when the last send is this long ago. */
 export const AF_DREMPEL = 0.25
@@ -70,6 +78,20 @@ export const BIJLAAD_WACHT = 60 * 60_000
 export const leegTegoed = (): Tegoed => ({ v: 1, codes: [], af: 0, opGemeld: false })
 
 const getal = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+const REF = /^[A-Z0-9]{8}$/
+/** A payout request as the server sends it: dollars of zero or more and one of the three statuses; else nothing. */
+export const leesAanvraag = (x: unknown): Aanvraag | undefined => {
+  const o = x as Partial<Aanvraag> | null
+  return o && typeof o === 'object' && getal(o.usd) && o.usd >= 0 && (o.status === 'aangevraagd' || o.status === 'goedgekeurd' || o.status === 'geweigerd') ? { usd: o.usd, status: o.status } : undefined
+}
+/** The server's unsigned referral fields, kept only when valid (an 8-character code, dollars of zero or more). */
+const leesRefVeld = (o: { ref?: unknown; verdiend?: unknown; wacht?: unknown; uitbetaalbaar?: unknown; aanvraag?: unknown }): Pick<Tegoed, 'ref' | 'verdiend' | 'wacht' | 'uitbetaalbaar' | 'aanvraag'> => ({
+  ...(typeof o.ref === 'string' && REF.test(o.ref) ? { ref: o.ref } : {}),
+  ...(getal(o.verdiend) && o.verdiend >= 0 ? { verdiend: o.verdiend } : {}),
+  ...(getal(o.wacht) && o.wacht >= 0 ? { wacht: o.wacht } : {}),
+  ...(getal(o.uitbetaalbaar) && o.uitbetaalbaar >= 0 ? { uitbetaalbaar: o.uitbetaalbaar } : {}),
+  ...(leesAanvraag(o.aanvraag) ? { aanvraag: leesAanvraag(o.aanvraag) } : {}),
+})
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6
 const isStand = (x: unknown): x is TegoedStand => {
   const s = x as Partial<TegoedStand> | null
@@ -135,6 +157,7 @@ const leesV2 = (o: Partial<Tegoed>): Tegoed => {
     ...(isStand(o.stand) ? { stand: { saldo: o.stand.saldo, tot: o.stand.tot, n: o.stand.n, bewijs: o.stand.bewijs } } : {}),
     ...(Number.isInteger(o.computers) && (o.computers as number) >= 0 ? { computers: o.computers } : {}),
     ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
+    ...leesRefVeld(o),
     ...kostOpenVan(o),
     ...(Object.keys(perDag).length ? { perDag } : {}),
     ...(bijladen ? { bijladen } : {}),
@@ -216,6 +239,19 @@ export const leesBijlaadUit = (stdout: string): { code: Code } | { fout: string;
   }
 
   return { fout: t('Automatisch bijladen gaf geen antwoord.', 'The automatic top-up gave no answer.'), uit: false }
+}
+/** What `tegoed.mjs uitbetaal` printed: the payout request, or why not. */
+export const leesUitbetaalUit = (stdout: string): { aanvraag: Aanvraag } | { fout: string } => {
+  try {
+    const o = JSON.parse(stdout.trim()) as { aanvraag?: unknown; fout?: unknown } | null
+    const a = leesAanvraag(o?.aanvraag)
+    if (a) return { aanvraag: a }
+    if (o && typeof o.fout === 'string') return { fout: o.fout }
+  } catch {
+    // below
+  }
+
+  return { fout: t('Uitbetaling aanvragen gaf geen antwoord.', 'Requesting a payout gave no answer.') }
 }
 /** The line `tegoed.mjs welkom` prints: the welcome code with its proof, or why not (`klaar`: asking again will not help). */
 export const leesWelkomUit = (stdout: string): { code: Code } | { fout: string; klaar: boolean } => {
@@ -318,6 +354,7 @@ export const leesStandUit = (stdout: string): StandUit | StandFout => {
         ...(Number.isInteger(o.vanN) ? { vanN: o.vanN } : {}),
         ...(Number.isInteger(o.computers) ? { computers: o.computers } : {}),
         ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
+        ...leesRefVeld(o),
         ...(b && getal(b.bedrag) && getal(b.onder) && getal(b.maand) ? { bijladen: { bedrag: b.bedrag, onder: b.onder, maand: b.maand, aan: b.aan !== false } } : {}),
         ...(getal(o.af) ? { af: o.af } : {}),
       }
@@ -341,6 +378,11 @@ export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
   const naastHier = {
     ...(u.computers !== undefined ? { computers: u.computers } : {}),
     ...(u.welkom !== undefined ? { welkom: u.welkom } : {}),
+    ...(u.ref !== undefined ? { ref: u.ref } : {}),
+    ...(u.verdiend !== undefined ? { verdiend: u.verdiend } : {}),
+    ...(u.wacht !== undefined ? { wacht: u.wacht } : {}),
+    ...(u.uitbetaalbaar !== undefined ? { uitbetaalbaar: u.uitbetaalbaar } : {}),
+    ...(u.aanvraag !== undefined ? { aanvraag: u.aanvraag } : {}),
     ...(u.bijladen && t.bijladen ? { bijladen: { ...t.bijladen, ...u.bijladen } } : {}),
   }
   if (!isNieuwer) return { ...t, ...naastHier }

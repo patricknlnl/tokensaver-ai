@@ -14,7 +14,7 @@ import { prijs } from './terugkijk.mjs'
 // deel: the dollars per kind of token (fresh input, cache writes, cache reads, output); tok: the tokens per kind. Where the difference
 // per request lies, measured; not why.
 const vier = () => ({ in: 0, schrijf: 0, lees: 0, uit: 0 })
-const leeg = () => ({ verzoeken: 0, usd: 0, context: 0, hulp: { verzoeken: 0, usd: 0 }, deel: vier(), tok: vier() })
+const leeg = () => ({ verzoeken: 0, usd: 0, context: 0, hulp: { verzoeken: 0, usd: 0 }, deel: vier(), tok: vier(), soort: {} })
 const getal = x => (typeof x === 'number' && x > 0 ? x : 0)
 /** One transcript line into the totals of the period it falls in; the same request (message id and request id) only once. */
 export const telRegel = (som, regel, { voorVan, sinds, tot }, gezien, isHulp = false) => {
@@ -43,6 +43,13 @@ export const telRegel = (som, regel, { voorVan, sinds, tot }, gezien, isHulp = f
   if (isHulp || j.isSidechain === true) {
     vak.hulp.verzoeken++
     vak.hulp.usd += usd
+  }
+  // the same counts per kind of chat and model family, so a later comparison puts like against like
+  const f = familie(m.model)
+  if (f) {
+    const s = (vak.soort[`${isHulp || j.isSidechain === true ? 'hulp' : 'hoofd'}|${f}`] ||= { verzoeken: 0, usd: 0 })
+    s.verzoeken++
+    s.usd += usd
   }
 }
 export const nieuweSom = () => ({ voor: leeg(), na: leeg() })
@@ -160,8 +167,8 @@ export const houdVoor = (oud, nieuw) => {
   const VIER = ['in', 'schrijf', 'lees', 'uit']
   const pak = o => Object.fromEntries(VIER.map(k => [k, o[k]]))
   const delen = isGetallen(v.deel, VIER) && isGetallen(v.tok, VIER) ? { deel: pak(v.deel), tok: pak(v.tok) } : {}
-
-  return { ...nieuw, voor: { verzoeken: v.verzoeken, usd: v.usd, context: v.context, ...hulp, ...delen, drempel: { ...dNieuw, ...dOud } }, voorBewaard: oud.voorBewaard ?? oud.gemaakt }
+  // the averages per kind and model come from the logs still on disk, even when the older totals are kept
+  return { ...nieuw, voor: { verzoeken: v.verzoeken, usd: v.usd, context: v.context, ...hulp, ...delen, ...(nieuw.voor.soort ? { soort: nieuw.voor.soort } : {}), drempel: { ...dNieuw, ...dOud } }, voorBewaard: oud.voorBewaard ?? oud.gemaakt }
 }
 
 const bestanden = (dir, uit = []) => {

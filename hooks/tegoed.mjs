@@ -9,6 +9,7 @@
 //   node tegoed.mjs tegoedstand <tegoed.json>      the account's balance (ts2), settling what was taken off here: prints a stand line
 //   node tegoed.mjs af <tegoed.json> <dag>          sends what was taken off here since the last proof: prints a stand line
 //   node tegoed.mjs migreer <tegoed.json>           moves the codes of a v1 file to the account, once: prints a stand line
+//   node tegoed.mjs uitbetaal <tegoed.json>         asks a payout of the earned credit (verdiend) at the server: prints {aanvraag} or {fout}
 // From plugin 0.61.0 the credit lives on the Claude account at the server (tegoed per account): a v2 file holds the last signed
 // balance (ts2 {s:"stand",a,m,saldo,tot,n}) and what was taken off here since. activeer, welkom, bijladen and stand (aan|uit) use the
 // account form only when the file is v2: as long as the server does not know the account routes, all stays as in 0.60.
@@ -20,6 +21,7 @@
 //   ts2  a balance of an account {s:"stand",a,m,saldo,tot,n}: the server's proof of the credit on account a, valid until tot
 //   tl1  a licence {s:"licentie",betaald,plannen,open,tot,m}: replaces the plugin's own rules (hooks/licentie.ts); m '' = any computer
 // Only the public key is here; the private key never leaves the seller.
+import { execFileSync } from 'node:child_process'
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
 import { existsSync, linkSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -216,6 +218,63 @@ export const machine = () => {
 
   return createHash('sha256').update(['tokensaver', os.hostname(), gebruiker, os.homedir(), os.platform()].join('|')).digest('base64url').slice(0, 22)
 }
+/** The machine traits behind hw(): each best-effort, '' when it cannot be read. Only their hash leaves the computer. */
+const hwDelen = () => {
+  const lees = (f, opties = {}) => {
+    try {
+      return execFileSync(f[0], f.slice(1), { encoding: 'utf8', timeout: 3000, windowsHide: true, ...opties })
+    } catch {
+      return ''
+    }
+  }
+  let guid = ''
+  try {
+    if (process.platform === 'win32') guid = lees(['reg', 'query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid']).match(/MachineGuid\s+REG_SZ\s+(\S+)/)?.[1] ?? ''
+    else if (process.platform === 'darwin') guid = lees(['ioreg', '-rd1', '-c', 'IOPlatformExpertDevice']).match(/"IOPlatformUUID" = "([^"]+)"/)?.[1] ?? ''
+    else guid = readFileSync('/etc/machine-id', 'utf8').trim()
+  } catch {
+    guid = ''
+  }
+  let cpu = ''
+  try {
+    const cpus = os.cpus()
+    cpu = cpus.length ? `${cpus[0].model}|${cpus.length}` : ''
+  } catch {
+    cpu = ''
+  }
+  // no MAC addresses: they change with a VPN, a dock or Wi-Fi against a cable, and the same computer would look new
+  let gb = ''
+  try {
+    gb = String(Math.round(os.totalmem() / 2 ** 30))
+  } catch {
+    gb = ''
+  }
+
+  return [guid, cpu, gb]
+}
+let hwNu
+/**
+ * A hash of this computer's traits (MachineGuid or machine-id or IOPlatformUUID, CPU, memory), for the anti-abuse signals.
+ * Only the hash is sent; the same computer gives the same hash, and the value is kept for the process.
+ */
+export const hw = () => {
+  if (hwNu === undefined) hwNu = createHash('sha256').update(`ts-hw1|${hwDelen().join('|')}`).digest('hex')
+
+  return hwNu
+}
+/**
+ * A hash of the Claude organization of this session (oauthAccount.organizationUuid in the Claude config, read as account() reads it);
+ * '' when there is none. Only the hash is sent.
+ */
+export const org = (pad) => {
+  try {
+    const u = JSON.parse(readFileSync(pad ?? join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'), 'utf8'))?.oauthAccount?.organizationUuid
+
+    return typeof u === 'string' && u ? createHash('sha256').update(`ts-org1|${u}`).digest('hex') : ''
+  } catch {
+    return ''
+  }
+}
 /** The automatic top-up the server handed out with an activation: {abo, sleutel, bedrag, onder, maand, aan}, or null. */
 export const leesBijladen = b =>
   b && typeof b === 'object' && isId(b.abo) && typeof b.sleutel === 'string' && /^[\w-]{20,100}$/.test(b.sleutel) && isBedrag(b.bedrag, 1) && isBedrag(b.onder, 0) && isBedrag(b.maand, 1)
@@ -285,10 +344,19 @@ const leesJson = tekst => {
 }
 /** The credit file is of the account model (v2). */
 const isV2 = tegoedTekst => leesJson(tegoedTekst).v === 2
-/** The server's unsigned fields next to a proof: how many computers, whether the welcome was had, the top-up without its secret. */
+/** The server's unsigned fields next to a proof: how many computers, whether the welcome was had, the top-up without its secret, the referral code, the dollars earned by it, the dollars payable and the payout request. */
+const REF = /^[A-Z0-9]{8}$/
+const AANVRAAG = new Set(['aangevraagd', 'goedgekeurd', 'geweigerd'])
+/** A payout request from the server: its dollars and status (id is kept only by uitbetaal); null when not valid. */
+const leesAanvraag = x => (x && typeof x === 'object' && isBedrag(x.usd, 0) && AANVRAAG.has(x.status) ? { usd: x.usd, status: x.status } : null)
 const naast = o => ({
   ...(Number.isInteger(o.computers) && o.computers >= 0 ? { computers: o.computers } : {}),
   ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
+  ...(typeof o.ref === 'string' && REF.test(o.ref) ? { ref: o.ref } : {}),
+  ...(isBedrag(o.verdiend, 0) ? { verdiend: o.verdiend } : {}),
+  ...(isBedrag(o.wacht, 0) ? { wacht: o.wacht } : {}),
+  ...(isBedrag(o.uitbetaalbaar, 0) ? { uitbetaalbaar: o.uitbetaalbaar } : {}),
+  ...(leesAanvraag(o.aanvraag) ? { aanvraag: leesAanvraag(o.aanvraag) } : {}),
   ...(o.bijladen && typeof o.bijladen === 'object' && isBedrag(o.bijladen.bedrag, 1) && isBedrag(o.bijladen.onder, 0) && isBedrag(o.bijladen.maand, 1) ? { bijladen: { bedrag: o.bijladen.bedrag, onder: o.bijladen.onder, maand: o.bijladen.maand, aan: o.bijladen.aan !== false } } : {}),
 })
 /** A good answer with a balance proof: the stand line, or null when the proof does not check out (or is past its time already). */
@@ -343,10 +411,10 @@ export const leesOverzicht = arg => {
     return undefined
   }
 }
-export const tegoedStand = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), dag, o, geheim = geheimNu, map = mapNu } = {}) => {
+export const tegoedStand = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), dag, o, geheim = geheimNu, map = mapNu, ref: code = leesRef(), hw: hwWaarde = hw(), org: orgWaarde = org() } = {}) => {
   const { n, lokaalAf } = vanBestand(tegoedTekst, a, m)
   // o: the Overview tab's numbers (only numbers and the version), for the owner's dashboard; a server that does not know it ignores it
-  const r = await postG(geheim, server, '/tegoed/stand', { account: a, machine: m, lokaalAf, ...(n !== undefined ? { n } : {}), ...(dag && DAG.test(dag) ? { dag } : {}), ...(o ? { o } : {}) })
+  const r = await postG(geheim, server, '/tegoed/stand', { account: a, machine: m, lokaalAf, ...(n !== undefined ? { n } : {}), ...(dag && DAG.test(dag) ? { dag } : {}), ...(o ? { o } : {}), ...(code ? { ref: code } : {}), ...(hwWaarde ? { hw: hwWaarde } : {}), ...(orgWaarde ? { org: orgWaarde } : {}) })
   if (!r || !r.ok) return nietGelukt(r)
 
   return metStand(r.o, a, m, publiek, n, map) ?? { fout: klopt() }
@@ -403,6 +471,17 @@ export const bijladen = async (tegoedTekst, { server = process.env.TOKENSAVER_SE
   const c = controleerBewijs(r.o.bewijs, m, publiek)
 
   return c ? { code: { ...c, bewijs: r.o.bewijs } } : { fout: klopt() }
+}
+/** Asks a payout of the earned credit at the server (same body as /tegoed/stand: account, machine, n). Returns { aanvraag: {id,usd,status} } or { fout }. */
+export const uitbetaal = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, m = machine(), a = account(), geheim = geheimNu } = {}) => {
+  const { n } = vanBestand(tegoedTekst, a, m)
+  if (n === undefined) return { fout: t('Nog geen stand van het tegoed.', 'No credit balance yet.') }
+  const r = await postG(geheim, server, '/verwijzing/uitbetaal', { account: a, machine: m, n })
+  if (!r) return { fout: geenVerbinding() }
+  const ap = r.o.aanvraag
+  if (r.ok && ap && typeof ap === 'object' && typeof ap.id === 'string' && leesAanvraag(ap)) return { aanvraag: { id: ap.id, ...leesAanvraag(ap) } }
+
+  return { fout: weigerde({ fout: r.o.fout, status: r.status }) }
 }
 /** Turns automatic top-ups on or off at the server. Returns { aan } or { fout }. */
 export const stand = async (tegoedTekst, aan, { server = process.env.TOKENSAVER_SERVER || SERVER, m = machine(), a = account(), geheim = geheimNu } = {}) => {
@@ -466,7 +545,8 @@ export const account = (pad) => {
  * The label of the ad campaign the install came through, as the install script left it in LeanMap/campagne ('' for none or a wrong one).
  * It names a campaign, never a person; it goes along with the request for the welcome credit so the shop can count per campaign.
  */
-export const campagne = ({ lokaal = process.platform === 'win32' ? process.env.LOCALAPPDATA || join(os.homedir(), 'AppData', 'Local') : process.platform === 'darwin' ? join(os.homedir(), 'Library', 'Application Support') : join(os.homedir(), '.local', 'share') } = {}) => {
+const lokaalNu = () => (process.platform === 'win32' ? process.env.LOCALAPPDATA || join(os.homedir(), 'AppData', 'Local') : process.platform === 'darwin' ? join(os.homedir(), 'Library', 'Application Support') : join(os.homedir(), '.local', 'share'))
+export const campagne = ({ lokaal = lokaalNu() } = {}) => {
   try {
     const c = readFileSync(join(lokaal, 'LeanMap', 'campagne'), 'utf8').trim()
 
@@ -475,14 +555,24 @@ export const campagne = ({ lokaal = process.platform === 'win32' ? process.env.L
     return ''
   }
 }
+/** The referral code this computer came with, as the install left it in LeanMap/ref ('' for none or a wrong one). Sent with the welcome and the stand. */
+export const leesRef = ({ lokaal = lokaalNu() } = {}) => {
+  try {
+    const c = readFileSync(join(lokaal, 'LeanMap', 'ref'), 'utf8').trim()
+
+    return REF.test(c) ? c : ''
+  } catch {
+    return ''
+  }
+}
 /**
  * The welcome credit, once per computer and per account (the server keeps both). Returns { code: {id,usd,betaald,d,bewijs} }
  * or { fout, klaar: true when asking again will not help }.
  */
-export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), tegoedTekst = '', geheim = geheimNu, map = mapNu, c: kenmerk = campagne() } = {}) => {
+export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), tegoedTekst = '', geheim = geheimNu, map = mapNu, c: kenmerk = campagne(), ref: code = leesRef(), hw: hwWaarde = hw(), org: orgWaarde = org() } = {}) => {
   const v2 = isV2(tegoedTekst)
   const { n } = vanBestand(tegoedTekst, a, m)
-  const r = await postG(geheim, server, '/welkom', { ...(v2 ? { v: 2, account: a, machine: m, ...(n !== undefined ? { n } : {}) } : { machine: m, account: a }), ...(kenmerk ? { c: kenmerk } : {}) })
+  const r = await postG(geheim, server, '/welkom', { ...(v2 ? { v: 2, account: a, machine: m, ...(n !== undefined ? { n } : {}) } : { machine: m, account: a }), ...(kenmerk ? { c: kenmerk } : {}), ...(code ? { ref: code } : {}), ...(hwWaarde ? { hw: hwWaarde } : {}), ...(orgWaarde ? { org: orgWaarde } : {}) })
   if (!r) return { fout: geenVerbinding() }
   if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }), ...(r.o.klaar === true ? { klaar: true } : {}) }
   // the account model: the welcome is on the account; the answer is the new balance (a stand line, no code)
@@ -537,7 +627,33 @@ export const openEcht = (lijst, tegoedTekst, licentieTekst, opties = {}) => {
 
   return over > 1e-9 ? lijst.map(String) : []
 }
-/** The same, read from the LeanMap folder `map`; anything that cannot be read counts as not there. */
+/** The short hash register.tsx gives an account (kortHash there): the suffix of its own files. */
+const kortHash = s =>
+  [0x811c9dc5, 0x01000193]
+    .map(zaad => {
+      let h = zaad
+      for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0
+
+      return h.toString(16).padStart(8, '0')
+    })
+    .join('')
+/**
+ * The suffix of this account's own files in the LeanMap folder `map`, as register.tsx names them (eigen there): '' for the account in
+ * LeanMap/eigenaar or without an account, else `-a<hash>`. The credit and open.json are per account from 0.61.13.
+ */
+export const eigenVan = (map, { env = process.env } = {}) => {
+  try {
+    const u = env.CLAUDE_CODE_ACCOUNT_UUID || JSON.parse(readFileSync(join(env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'), 'utf8'))?.oauthAccount?.accountUuid
+    if (typeof u !== 'string' || !u) return ''
+    const id = kortHash(u)
+    const wie = readFileSync(join(map, 'eigenaar'), 'utf8').trim()
+
+    return /^[0-9a-f]{16}$/.test(wie) && wie !== id ? `-a${id}` : ''
+  } catch {
+    return ''
+  }
+}
+/** The same, read from the LeanMap folder `map` for this account; anything that cannot be read counts as not there. */
 export const openVanMap = (map, opties = {}) => {
   const tekst = n => {
     try {
@@ -547,7 +663,8 @@ export const openVanMap = (map, opties = {}) => {
     }
   }
   try {
-    return openEcht(JSON.parse(tekst('open.json')).open, tekst('tegoed.json'), tekst('licentie.json'), opties)
+    const s = eigenVan(map, opties)
+    return openEcht(JSON.parse(tekst(`open${s}.json`)).open, tekst(`tegoed${s}.json`), tekst('licentie.json'), opties)
   } catch {
     return []
   }
@@ -586,6 +703,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   else if (opdracht === 'welkom') welkom({ tegoedTekst: a ? lees(a) : '' }).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'tegoedstand') tegoedStand(lees(a), { dag: b, o: leesOverzicht(c) }).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'af') tegoedAf(lees(a), b).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
+  else if (opdracht === 'uitbetaal') uitbetaal(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}
+`))
   else if (opdracht === 'migreer') migreer(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
-  else klaar(null, 'Gebruik: node tegoed.mjs check|activeer <code> | alles <tegoed.json> <licentie.json> | bijladen <tegoed.json> | stand <tegoed.json> aan|uit | welkom [<tegoed.json>] | tegoedstand <tegoed.json> | af <tegoed.json> <dag> | migreer <tegoed.json> | machine')
+  else klaar(null, 'Gebruik: node tegoed.mjs check|activeer <code> | alles <tegoed.json> <licentie.json> | bijladen <tegoed.json> | stand <tegoed.json> aan|uit | welkom [<tegoed.json>] | tegoedstand <tegoed.json> | af <tegoed.json> <dag> | migreer <tegoed.json> | uitbetaal <tegoed.json> | machine')
 }
