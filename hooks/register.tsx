@@ -1532,7 +1532,33 @@ const paneel = atom({ plugin: 'tokensaver-ai', key: 'paneel' } as const, LEEGPAN
 // One pane per id: opening an id that is open already only gives it its title again, and it stays where it stood, also behind another
 // pane or closed by the app's own mark. So a pane that is still open is closed first: the open after it is a new one, seated in front as
 // the first was. Until 0.61.1 "Settings" sometimes did nothing while something else stood on the right.
+// When the settings were asked to open (ms), for the time until the first render: the log book's k:'paneel' line (vanOpen).
+let paneelGevraagd = 0
+/** How long the settings took to load, per step (ms): only when slow (PANEEL_TRAAG) or the first render after opening, so a pane
+ * that redraws often does not fill the log book. */
+const PANEEL_TRAAG = 300
+const paneelMeter = async ($: EngineInterface) => {
+  const begin = await $.clock.now().catch(() => 0)
+  let vorige = begin
+  const stappen: Record<string, number> = {}
+
+  return {
+    stap: async (naam: string) => {
+      const nu = await $.clock.now().catch(() => vorige)
+      stappen[naam] = nu - vorige
+      vorige = nu
+    },
+    log: async (tab: string) => {
+      const ms = vorige - begin
+      const vanOpen = paneelGevraagd > 0 ? begin - paneelGevraagd : undefined
+      paneelGevraagd = 0
+      if (ms < PANEEL_TRAAG && vanOpen === undefined) return
+      await logRegel($, { k: 'paneel', tab, ms, ...(vanOpen !== undefined ? { vanOpen } : {}), stappen })
+    },
+  }
+}
 const openPaneel = async ($: EngineInterface) => {
+  paneelGevraagd = await $.clock.now().catch(() => 0)
   await update($, paneel, p => ({ ...p, tik: p.tik + 1, melding: '' }))
   const isOpen = await $.ui.panes().then(l => l.some(p => p.id === PANEEL), () => false)
   if (isOpen) await $.ui.close({ id: PANEEL }).catch(() => undefined)
@@ -3576,6 +3602,7 @@ export const register: Register = on => {
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   on('ui.render', { component: 'Pane', requestId: PANEEL }, async ($, e) => {
     const { Box, Button, Text } = $.ui.resolve(e)
+    const meter = await paneelMeter($)
     const taalNu = await leesTaal($).catch(() => taal())
     const isTaalGekozen = leesKeuze(await $.fs.read(await taalPad($)).catch(() => '')) !== null
     const p = await read($, paneel)
@@ -3593,10 +3620,12 @@ export const register: Register = on => {
     const magBeeld = await magHier($, 'beeld')
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
     const nu = { hulpmodel: (await leesGrens($)) as '' | 'opus' | 'sonnet', hulpdenken: (await leesDenk($)) as '' | 'medium' | 'low' }
+    await meter.stap('schakelaars')
     const boekNu = voegSamen(await leesBoek($), teller)
     const x = beeld(boekNu, await vandaag($))
     const sbBoek = voegSpaar(await toonSpaar($), spaar)
     const sb = spaarBeeld(sbBoek, await vandaag($))
+    await meter.stap('boek')
     // all accounts on this computer together: only for the table beside the per-request look-back, which is over all accounts too
     const sbAlle = spaarBeeld((await leesSpaarAnderen($).catch(() => [])).reduce(voegSpaar, sbBoek), await vandaag($))
     const abo = await leesAbo($)
@@ -3607,7 +3636,9 @@ export const register: Register = on => {
     const sch = schadeBeeld(voegSchade(await leesSchade($), schade), dagNu)
     const vz = await laadVanzelf($).catch(() => vanzelf)
     const terug = await leesTerug($)
+    await meter.stap('spaar-licentie')
     const pvRuw = await leesPV($)
+    await meter.stap('perverzoek')
     const pvTekst = perVerzoekTekst(pvRuw)
     const pv = perVerzoekDelen(pvRuw)
     const pvVerschil = perVerzoekVerschil(pvRuw)
@@ -3646,7 +3677,9 @@ export const register: Register = on => {
     )
     const nieuweVersie = versieTekst(dezeVersie, leesStand(await $.fs.read(await versiePad($)).catch(() => '')).nieuwste)
     const usd = (n: number) => dollar(n)
+    await meter.stap('versie')
     const tegoedHier = await leesTegoedHier($)
+    await meter.stap('tegoed')
     const tegoedNu = saldo(tegoedHier)
     const welkomNu = tegoedNu > 0 ? tegoedHier.codes.find(isWelkom) : undefined
     // the credit at the top of every tab wherever it is charged, so nobody has to look for it on the settings tab
@@ -3660,6 +3693,8 @@ export const register: Register = on => {
         : ''
     // the technique shut for want of credit, or nearly so: at the top of the overview, with the button to buy
     const openNuHier = await openHier($).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
+    await meter.stap('open')
+    await meter.log(p.tab).catch(() => undefined)
     const isDicht = BETALEN_AAN && lic.betaald.some(f => !openNuHier.has(f))
     const isBijnaOp = BETALEN_AAN && !isDicht && tegoedNu > 0 && tegoedNu < BIJNA_OP && moetBetalen(lic, planVoor(bron, planNu))
     const tegoedLet = (isDicht || isBijnaOp) && (
