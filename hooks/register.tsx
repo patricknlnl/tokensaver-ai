@@ -494,7 +494,7 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${koopAdres()}`))
 }
 /** The buy page in the language the plugin speaks (the shop would otherwise follow the browser's language). */
-const koopAdres = () => `${KOOP}?taal=${taal()}`
+const koopAdres = () => `${KOOP}?taal=${taal()}&van=plugin` // van=plugin: the server counts buy clicks from the plugin apart from the site's
 /** The buy page in the browser; where that cannot open, its address on the clipboard. */
 const koop = async ($: EngineInterface) => {
   const r = await $.ui.browse({ url: koopAdres() }).catch(() => null)
