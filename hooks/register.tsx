@@ -13,7 +13,7 @@ import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
-import { afrekening, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesUitbetaalUit, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
+import { AF_WACHT, afrekening, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesUitbetaalUit, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
 import type { StandFout, StandUit, Tegoed } from './tegoed'
 import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
@@ -488,7 +488,7 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   const { voor, r } = uit
   openWeg()
   if (r.tegoed.v === 2 && (r.tegoed.lokaalAf ?? 0) > 0) await afTijden($)
-  if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf, afNietVoor)) void stuurAf($).catch(() => undefined)
+  if (r.tegoed.v === 2 && moetAfsturen(r.tegoed, await $.clock.now(), laatstAf, afNietVoor, afGelukt)) void stuurAf($).catch(() => undefined)
   const na = saldo(r.tegoed)
   if (!r.isOp && voor >= BIJNA_OP && na < BIJNA_OP && na > 0) $.ui.toast(tr(`tokensaver.ai: je tegoed is bijna op (nog ${dollar(na)}). Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is nearly used up (${dollar(na)} left). Buy credit: ${koopAdres()}`))
   if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${koopAdres()}`))
@@ -508,6 +508,8 @@ const koop = async ($: EngineInterface) => {
 let laatstAf = 0
 /** Until when the server said to wait after it refused a send for being too soon (429 with wacht, in seconds). */
 let afNietVoor = 0
+/** The last send the server took (ms): it takes one per computer every AF_WACHT. */
+let afGelukt = 0
 /** The last send and the server's wait, shared by every chat on this computer: the server counts per computer, and with ten chats
  * open each keeping its own wait still sent ten times as often (10 Dec: 1018 refusals on 0.61.8). */
 const afTijdPad = async ($: EngineInterface) => `${await map($)}/LeanMap/tegoed-af${await eigen($)}.json`
@@ -517,10 +519,11 @@ const afTijden = async ($: EngineInterface) => {
     const nu = await $.clock.now()
     if (typeof j.laatst === 'number') laatstAf = Math.max(laatstAf, Math.min(j.laatst, nu))
     if (typeof j.nietVoor === 'number') afNietVoor = Math.max(afNietVoor, Math.min(j.nietVoor, nu + 3600_000))
+    if (typeof j.gelukt === 'number') afGelukt = Math.max(afGelukt, Math.min(j.gelukt, nu))
   } catch {}
 }
 const bewaarAfTijden = async ($: EngineInterface) =>
-  $.fs.write(await afTijdPad($), JSON.stringify({ laatst: laatstAf, nietVoor: afNietVoor })).catch(() => undefined)
+  $.fs.write(await afTijdPad($), JSON.stringify({ laatst: laatstAf, nietVoor: afNietVoor, gelukt: afGelukt })).catch(() => undefined)
 let standBezig = false
 let verlopenGemeld = false
 let teVeelGemeld = false
@@ -623,11 +626,23 @@ const meldVerlopen = async ($: EngineInterface) => {
 const stuurAf = async ($: EngineInterface, einde = false) => {
   const t = await leesTegoedRuw($)
   if (t.v !== 2 || !t.stand || !((t.lokaalAf ?? 0) > 0)) return
-  laatstAf = await $.clock.now()
-  await bewaarAfTijden($)
   const pad = await tegoedPad($)
+  await afTijden($)
+  const nu = await $.clock.now()
+  // at the end, inside the server's wait (another chat sent just now): settle through /tegoed/stand at once, without a refused send
+  if (einde && (nu < afNietVoor || nu - afGelukt < AF_WACHT)) {
+    const w = await tegoedNode($, 'tegoedstand', pad, await vandaag($), await overzichtArg($))
+    if (w.stand !== undefined) await neemStand($, w as StandUit)
+    return
+  }
+  laatstAf = nu
+  await bewaarAfTijden($)
   const u = await tegoedNode($, 'af', pad, await vandaag($))
-  if (u.stand !== undefined) await neemStand($, u as StandUit)
+  if (u.stand !== undefined) {
+    afGelukt = laatstAf
+    await bewaarAfTijden($)
+    await neemStand($, u as StandUit)
+  }
   else if ((u as StandFout).wacht !== undefined) {
     afNietVoor = laatstAf + Math.max(0, Math.min((u as StandFout).wacht as number, 3600)) * 1000
     await bewaarAfTijden($)
@@ -643,7 +658,7 @@ const onderhoudTegoed = async ($: EngineInterface) => {
   if (t.v !== 2) return
   const nu = await $.clock.now()
   if ((t.lokaalAf ?? 0) > 0) await afTijden($)
-  if (moetAfsturen(t, nu, laatstAf, afNietVoor)) return stuurAf($)
+  if (moetAfsturen(t, nu, laatstAf, afNietVoor, afGelukt)) return stuurAf($)
   if (t.verlopen && nu - laatstAf >= 5 * 60_000) {
     laatstAf = nu
     await haalStand($)

@@ -423,6 +423,8 @@ export const naarV2 = (v1: Tegoed, u: StandUit): Tegoed => {
 /** Time to send what was taken off here: v2, something to send, and from AF_DREMPEL or AF_WACHT after the last send (`laatst`, ms). */
 /** Least time between two sends of one chat, also when AF_DREMPEL was reached: without it every turn sent again while the server still refused (429). */
 export const AF_MIN = 60_000
-/** `nietVoor`: until when the server said to wait after a refusal for being too soon (429 with wacht); nothing is sent before it. */
-export const moetAfsturen = (t: Tegoed, nu: number, laatst: number, nietVoor = 0) =>
-  t.v === 2 && !!t.stand && (t.lokaalAf ?? 0) > 0 && nu >= nietVoor && (((t.lokaalAf ?? 0) >= AF_DREMPEL && nu - laatst >= AF_MIN) || nu - laatst >= AF_WACHT)
+/** `nietVoor`: until when the server said to wait after a refusal for being too soon (429 with wacht); nothing is sent before it.
+ * `gelukt`: the last send the server took; it takes one per computer every AF_WACHT, so nothing goes before that (12 Dec: still 1113
+ * refusals, as AF_DREMPEL sent again a minute after a send that had worked). */
+export const moetAfsturen = (t: Tegoed, nu: number, laatst: number, nietVoor = 0, gelukt = 0) =>
+  t.v === 2 && !!t.stand && (t.lokaalAf ?? 0) > 0 && nu >= nietVoor && nu - gelukt >= AF_WACHT && nu - laatst >= ((t.lokaalAf ?? 0) >= AF_DREMPEL ? AF_MIN : AF_WACHT)
