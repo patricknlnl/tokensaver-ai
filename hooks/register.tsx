@@ -3242,6 +3242,8 @@ export const register: Register = on => {
     await kijkVanzelf($).catch(() => undefined)
     void ruimLog($).catch(() => undefined)
     await logRegel($, { k: 'start', surface: logSoort(e.surface ?? '', 20), interactief: e.isInteractive ? 1 : 0 })
+    // app and ia for the balance request: tegoed.mjs bronVan reads LeanMap/bron.json before haalStand
+    await $.fs.write(`${await map($)}/LeanMap/bron.json`, JSON.stringify({ app: String(e.surface ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 20), ia: e.isInteractive ? 1 : 0 })).catch(() => undefined)
     await logInstelling($).catch(() => undefined)
     if (beeldTool) void logRegel($, promptRegel(undefined, 'beeld-tool', BEELD_TEKST.length + JSON.stringify(BEELD_SCHEMA).length))
     void eersteStart($).catch(() => undefined)

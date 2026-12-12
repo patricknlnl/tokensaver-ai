@@ -411,10 +411,11 @@ export const leesOverzicht = arg => {
     return undefined
   }
 }
-export const tegoedStand = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), dag, o, geheim = geheimNu, map = mapNu, ref: code = leesRef(), hw: hwWaarde = hw(), org: orgWaarde = org() } = {}) => {
+export const tegoedStand = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), dag, o, geheim = geheimNu, map = mapNu, ref: code = leesRef(), hw: hwWaarde = hw(), org: orgWaarde = org(), bron: bronWaarde = bronVan() } = {}) => {
   const { n, lokaalAf } = vanBestand(tegoedTekst, a, m)
   // o: the Overview tab's numbers (only numbers and the version), for the owner's dashboard; a server that does not know it ignores it
-  const r = await postG(geheim, server, '/tegoed/stand', { account: a, machine: m, lokaalAf, ...(n !== undefined ? { n } : {}), ...(dag && DAG.test(dag) ? { dag } : {}), ...(o ? { o } : {}), ...(code ? { ref: code } : {}), ...(hwWaarde ? { hw: hwWaarde } : {}), ...(orgWaarde ? { org: orgWaarde } : {}) })
+  // bron: where the install came from (bronVan), short strings only
+  const r = await postG(geheim, server, '/tegoed/stand', { account: a, machine: m, lokaalAf, ...(n !== undefined ? { n } : {}), ...(dag && DAG.test(dag) ? { dag } : {}), ...(o ? { o } : {}), ...(code ? { ref: code } : {}), ...(hwWaarde ? { hw: hwWaarde } : {}), ...(orgWaarde ? { org: orgWaarde } : {}), bron: bronWaarde })
   if (!r || !r.ok) return nietGelukt(r)
 
   return metStand(r.o, a, m, publiek, n, map) ?? { fout: klopt() }
@@ -554,6 +555,31 @@ export const campagne = ({ lokaal = lokaalNu() } = {}) => {
   } catch {
     return ''
   }
+}
+/** Where the install came from, short strings only: app (the Claude surface, register.tsx writes it to LeanMap/bron.json with ia), ia (1 interactive),
+ * os, via (script: LeanMap/via exists; site or github: the tokensaver-ai marketplace in settings.json; else onbekend). Never throws. */
+export const bronVan = ({ lokaal = lokaalNu(), map = mapNu, config = process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'), platform = process.platform } = {}) => {
+  let app = '', ia = 0
+  try {
+    const o = JSON.parse(readFileSync(map ? join(map, 'bron.json') : join(lokaal, 'LeanMap', 'bron.json'), 'utf8'))
+    if (typeof o?.app === 'string' && /^[a-z0-9-]{1,20}$/.test(o.app)) app = o.app
+    ia = o?.ia === 1 ? 1 : 0
+  } catch {
+    // no file: app '' and ia 0
+  }
+  let via = 'onbekend'
+  try {
+    if (existsSync(join(lokaal, 'LeanMap', 'via'))) via = 'script'
+    else {
+      const bron = JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8'))?.extraKnownMarketplaces?.['tokensaver-ai']?.source
+      if (bron?.url === 'https://tokensaver.ai/marketplace.json') via = 'site'
+      else if (bron?.source === 'github') via = 'github'
+    }
+  } catch {
+    via = 'onbekend'
+  }
+
+  return { app, ia, os: ['win32', 'darwin', 'linux'].includes(platform) ? platform : 'anders', via }
 }
 /** The referral code this computer came with, as the install left it in LeanMap/ref ('' for none or a wrong one). Sent with the welcome and the stand. */
 export const leesRef = ({ lokaal = lokaalNu() } = {}) => {
