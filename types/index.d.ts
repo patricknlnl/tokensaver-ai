@@ -5,6 +5,6 @@ export type Paneel = { tik: number; tab: 'overzicht' | 'instellingen' | 'verbrui
 
 declare module 'claude-code' {
   interface PluginState {
-    'tokensaver-ai': { uit: boolean; gezegd: boolean; stand: Stand; paneel: Paneel }
+    'tokensaver-ai': { uit: boolean; gezegd: boolean; stand: Stand; paneel: Paneel; node: boolean }
   }
 }

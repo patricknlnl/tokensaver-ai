@@ -83,6 +83,29 @@ const map = async ($: EngineInterface) => {
 
   return (mapNu = `${huis}/.local/share`)
 }
+// Node.js: every server call of the plugin runs hooks/tegoed.mjs through node. Without node there is no account and no welcome credit.
+// Checked at each session start; reported once per computer to /tel (LeanMap/node-gemeld marks it done).
+const nodeAtoom = atom({ plugin: 'tokensaver-ai', key: 'node' } as const, false)
+const kijkNode = async ($: EngineInterface) => {
+  let ok = false
+  try {
+    const r = await $.process.run(['node', '--version'], { timeoutMs: 10_000 })
+    ok = r.exitCode === 0 && Number(/^v(\d+)/.exec(String(r.stdout ?? '').trim())?.[1] ?? 0) >= 18 // tegoed.mjs needs fetch: node 18 or newer
+  } catch {
+    ok = false
+  }
+  const weg = !ok
+  await update($, nodeAtoom, () => weg) // the pane reads this atom when it is drawn
+  const merk = `${await map($)}/LeanMap/node-gemeld`
+  const gemeld = await $.fs.read(merk).then(() => true, () => false)
+  if (!gemeld) {
+    const verstuurd = await $.http
+      .fetch('https://api.tokensaver.ai/tel', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ p: weg ? '/plugin/geen-node' : '/plugin/node', r: '', c: '', g: '' }) })
+      .then(r => r?.ok === true, () => false)
+    if (verstuurd) await $.fs.write(merk, '1').catch(() => undefined)
+  }
+  if (weg) $.ui.toast(tr('tokensaver.ai: voor je tegoed heeft tokensaver.ai Node.js nodig. Installeer het via https://nodejs.org en start Claude Code opnieuw.', 'tokensaver.ai: tokensaver.ai needs Node.js for your credit. Install it from https://nodejs.org and restart Claude Code.'))
+}
 const bestand = async ($: EngineInterface) => `${await map($)}/LeanMap/off`
 // The language the person sees (taal.ts): the choice in LeanMap/taal, else Claude Code's own `language` setting, else English.
 const huisVan = async ($: EngineInterface) => (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
@@ -3337,11 +3360,12 @@ export const register: Register = on => {
     await logInstelling($).catch(() => undefined)
     if (beeldTool) void logRegel($, promptRegel(undefined, 'beeld-tool', BEELD_TEKST.length + JSON.stringify(BEELD_SCHEMA).length))
     void eersteStart($).catch(() => undefined)
+    void kijkNode($).catch(() => undefined) // not awaited: the start of a session does not wait for node
     // the balance first (it may say the welcome was had), then the welcome; neither is waited for
     const start = haalStand($)
-      .then(() => haalKaartje($, true)) // a new session tries again at once
+      .then(() => vraagWelkom($)) // the welcome first: the ticket never delays it
       .catch(() => undefined)
-      .then(() => vraagWelkom($))
+      .then(() => haalKaartje($, true)) // a new session tries again at once
       .catch(() => undefined)
       .finally(() => {
         if (tegoedStart === start) tegoedStart = null
@@ -3652,6 +3676,7 @@ export const register: Register = on => {
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   on('ui.render', { component: 'Pane', requestId: PANEEL }, async ($, e) => {
     const { Box, Button, Text, Link } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown }
+    const nodeOntbreekt = await read($, nodeAtoom)
     /** The buy page as a link the surface itself opens (Claude Code 2.1.345 refuses $.ui.browse, so a Button cannot open it). Without
      * a Link the old button stays, which copies the address. */
     const koopKnop = (sleutel: string) =>
@@ -3768,6 +3793,13 @@ export const register: Register = on => {
             : tr(`Tegoed bijna op: nog ${usd(tegoedNu)}.`, `Credit nearly used up: ${usd(tegoedNu)} left.`)}
         </Text>
         <Box>{koopKnop('koop-let')}</Box>
+      </Box>
+    )
+    // without node.js the plugin cannot reach the server: no account, no welcome credit. At the top of the overview, beside the credit warning.
+    const nodeLet = nodeOntbreekt && (
+      <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="warning" paddingX={1} key="node">
+        <Text color="warning">{tr('Voor je tegoed heeft tokensaver.ai Node.js nodig. Installeer het via https://nodejs.org en start Claude Code opnieuw.', 'tokensaver.ai needs Node.js for your credit. Install it from https://nodejs.org and restart Claude Code.')}</Text>
+        {Link ? <Link href="https://nodejs.org" label="https://nodejs.org" /> : null}
       </Box>
     )
     const DEELNAAM: Record<string, string> =
@@ -4460,6 +4492,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {kop}
+        {nodeLet}
         {tegoedLet}
         {kaartje(
           tr(`Bespaard${sb.sinds ? ` sinds ${datum(sb.sinds)}` : ''}`, `Saved${sb.sinds ? ` since ${datum(sb.sinds)}` : ''}`),
