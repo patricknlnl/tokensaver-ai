@@ -495,12 +495,26 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
 }
 /** The buy page in the language the plugin speaks (the shop would otherwise follow the browser's language). */
 const koopAdres = () => `${KOOP}?taal=${taal()}&van=plugin` // van=plugin: the server counts buy clicks from the plugin apart from the site's
-/** The buy page in the browser; where that cannot open, its address on the clipboard. */
-const koop = async ($: EngineInterface) => {
-  const r = await $.ui.browse({ url: koopAdres() }).catch(() => null)
+/** The buy page in the browser; where that cannot open (Claude Code 2.1.345 refuses $.ui.browse), its address on the clipboard of
+ * the surface that was pressed and in a toast. The panel also draws the address as a Link, which every surface opens itself. */
+const koop = async ($: EngineInterface, surface?: string) => {
+  // the desktop app on 2.1.345 never answered: no browser, no toast (13 Dec). So at most two seconds, then the copy and the toast.
+  const r = await Promise.race([
+    Promise.resolve()
+      .then(() => $.ui.browse({ url: koopAdres() }))
+      .catch(() => null),
+    $.clock.sleep(2000).then(
+      () => null,
+      () => null,
+    ),
+  ])
   if (r?.isOpened) return
-  await $.ui.copy({ text: koopAdres() }).catch(() => null)
-  $.ui.toast(tr(`Open ${koopAdres()} in je browser (het adres staat op je klembord).`, `Open ${koopAdres()} in your browser (the address is on your clipboard).`))
+  const kop = await $.ui.copy({ text: koopAdres(), ...(surface ? { surface } : {}) } as Parameters<typeof $.ui.copy>[0]).then(r => !!(r as { isCopied?: boolean })?.isCopied, () => false)
+  $.ui.toast(
+    kop
+      ? tr(`Open ${koopAdres()} in je browser (het adres staat op je klembord).`, `Open ${koopAdres()} in your browser (the address is on your clipboard).`)
+      : tr(`Open ${koopAdres()} in je browser.`, `Open ${koopAdres()} in your browser.`),
+  )
 }
 // Credit per account (tegoed.ts v2): the balance lives at the server. At the start of a session the plugin asks it (not waiting for
 // it); a v1 file is first moved to the account once (/tegoed/migreer) and kept as tegoed.v1.json. As long as the server does not know
@@ -3601,7 +3615,15 @@ export const register: Register = on => {
   // The settings page: three tabs, so each screen answers one question. Overzicht: what did it save and how is it set.
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   on('ui.render', { component: 'Pane', requestId: PANEEL }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Button, Text, Link } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown }
+    /** The buy page as a link the surface itself opens (an anchor on desktop and phone, OSC 8 in a terminal): a plugin may no longer
+     * open a browser, a link it may draw. Where Link is missing, the address as text. */
+    const koopLink = (sleutel: string) => (
+      <Text key={sleutel} dimColor>
+        {tr('Of open: ', 'Or open: ')}
+        {Link ? <Link href={koopAdres()} label={koopAdres()} /> : koopAdres()}
+      </Text>
+    )
     const meter = await paneelMeter($)
     const taalNu = await leesTaal($).catch(() => taal())
     const isTaalGekozen = leesKeuze(await $.fs.read(await taalPad($)).catch(() => '')) !== null
@@ -3705,8 +3727,9 @@ export const register: Register = on => {
             : tr(`Tegoed bijna op: nog ${usd(tegoedNu)}.`, `Credit nearly used up: ${usd(tegoedNu)} left.`)}
         </Text>
         <Box>
-          <Button key="koop-let" variant="primary" label={tr('Tegoed kopen', 'Buy credit')} onPress={async () => koop($)} />
+          <Button key="koop-let" variant="primary" label={tr('Tegoed kopen', 'Buy credit')} onPress={async p => koop($, p?.surface)} />
         </Box>
+        {koopLink('koop-let-link')}
       </Box>
     )
     const DEELNAAM: Record<string, string> =
@@ -3996,7 +4019,7 @@ export const register: Register = on => {
                       key="koop"
                       variant="primary"
                       label={tr('Tegoed kopen', 'Buy credit')}
-                      onPress={async () => koop($)}
+                      onPress={async p => koop($, p?.surface)}
                     />
                     <Button
                       key="code"
@@ -4009,6 +4032,7 @@ export const register: Register = on => {
                       }}
                     />
                   </Box>
+                  {koopLink('koop-link')}
                   <Text dimColor>{tr('Meer tegoed bij een groter bedrag', 'More credit for a larger amount')}:{' '}
                     {STAFFEL.filter(([, b]) => b > 0)
                       .map(([v, b]) => `${tr('vanaf', 'from')} $${v} +${Math.round(b * 100)}%`)
