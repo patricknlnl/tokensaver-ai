@@ -2504,6 +2504,76 @@ const vensterNuTekst = (v: VensterStand) => {
       )
     : tr(`Nu in deze chat: ${getal(b.totalTokens)} tokens; automatisch samenvatten staat uit in Claude Code.`, `Now in this chat: ${getal(b.totalTokens)} tokens; auto-compact is off in Claude Code.`)
 }
+// The code of /tokensaver tegoed <code> and of the settings pane: activated for this computer; the answer is the text to show.
+async function voerCodeIn($: EngineInterface, code: string): Promise<string> {
+  try {
+    const t = await leesTegoedHier($)
+    // a licence from the seller (tl1...): kept only when it is signed for this computer
+    if (/^tl1\./.test(code)) {
+      const was = await $.fs.read(await licentiePad($)).catch(() => '')
+      await $.fs.write(await licentiePad($), JSON.stringify({ token: code }))
+      openWeg()
+      if ((await echt($))?.licentie) return tr('Licentie geactiveerd.', 'Licence activated.')
+      await $.fs.write(await licentiePad($), was)
+      openWeg()
+
+      return tr('Deze licentie is niet geldig op deze computer.', 'This licence is not valid on this computer.')
+    }
+    // the server binds the code to this computer and signs that; another computer is refused
+    const ruwNu = await leesTegoedRuw($)
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'activeer', code, ...(ruwNu.v === 2 ? [await tegoedPad($)] : [])], { timeoutMs: 30_000 })
+    const c = r.exitCode === 0 ? leesCodeUit(r.stdout) : null
+    if (!c?.bewijs) return r.stderr.trim() || tr('Deze code is niet geldig.', 'This code is not valid.')
+    // the account model: the credit is on the account now; the answer brings the new balance
+    const st = ruwNu.v === 2 ? leesStandUit(r.stdout) : null
+    if (st && st.stand !== undefined) {
+      const bl2 = leesBijladenUit(r.stdout)
+      const isNieuw = !/"nieuw":false/.test(r.stdout)
+      await neemStand($, st as StandUit, x => {
+        const metCode = voegCode(x, { id: c.id, usd: c.usd, betaald: c.betaald, d: c.d }).tegoed
+        return bl2 ? { ...metCode, bijladen: bl2 } : metCode
+      })
+      const som = dollar(saldo(await leesTegoedHier($)))
+      const auto2 = bl2
+        ? tr(` Automatisch bijladen staat aan: ${dollar(bl2.bedrag)} erbij zodra je tegoed onder ${dollar(bl2.onder)} komt, hoogstens ${dollar(bl2.maand)} per maand. Uitzetten kan in de instellingen.`, ` Automatic top-up is on: ${dollar(bl2.bedrag)} is added when your credit drops below ${dollar(bl2.onder)}, at most ${dollar(bl2.maand)} a month. You can turn it off in the settings.`)
+        : ''
+      if (!isNieuw) return tr(`Deze code staat al op je account. Tegoed: ${som}.${auto2}`, `This code is already on your account. Credit: ${som}.${auto2}`)
+
+      return tr(
+        `Tegoed toegevoegd: ${dollar(c.usd)}${c.usd > c.betaald ? ` (betaald ${dollar(c.betaald)}, de rest is korting)` : ''}. Totaal tegoed op je account: ${som}.${auto2}`,
+        `Credit added: ${dollar(c.usd)}${c.usd > c.betaald ? ` (paid ${dollar(c.betaald)}, the rest is a discount)` : ''}. Total credit on your account: ${som}.${auto2}`,
+      )
+    }
+    // bought with automatic top-ups: the server handed out this computer's right to ask for them
+    const bl = leesBijladenUit(r.stdout)
+    const auto = bl
+      ? tr(
+          ` Automatisch bijladen staat aan: ${dollar(bl.bedrag)} erbij zodra je tegoed onder ${dollar(bl.onder)} komt, hoogstens ${dollar(bl.maand)} per maand. Uitzetten kan in de instellingen.`,
+          ` Automatic top-up is on: ${dollar(bl.bedrag)} is added when your credit drops below ${dollar(bl.onder)}, at most ${dollar(bl.maand)} a month. You can turn it off in the settings.`,
+        )
+      : ''
+    // The code goes into the file as it is now: what another chat took off while the server was asked stays. A file that became
+    // an account file meanwhile goes back to the form this code was activated for, as before: the next start moves the code.
+    const isNieuw = await opTegoed<boolean>($, x => {
+      const v = voegCode(x.v === 1 ? x : ruwNu, c)
+      if (!v.nieuw && !bl) return { nieuw: null, uit: false }
+
+      return { nieuw: bl ? { ...v.tegoed, bijladen: bl } : v.tegoed, uit: v.nieuw }
+    })
+    if (!isNieuw) return tr(`Deze code staat al op deze computer. Tegoed: ${dollar(saldo(t))}.${auto}`, `This code is already on this computer. Credit: ${dollar(saldo(t))}.${auto}`)
+    openWeg()
+
+    const totaal = dollar(saldo(await leesTegoedHier($)))
+
+    return tr(
+      `Tegoed toegevoegd: ${dollar(c.usd)}${c.usd > c.betaald ? ` (betaald ${dollar(c.betaald)}, de rest is korting)` : ''}. Totaal tegoed: ${totaal}.${auto}`,
+      `Credit added: ${dollar(c.usd)}${c.usd > c.betaald ? ` (paid ${dollar(c.betaald)}, the rest is a discount)` : ''}. Total credit: ${totaal}.${auto}`,
+    )
+  } catch {
+    return tr('Het tegoed toevoegen is niet gelukt.', 'Adding the credit did not work.')
+  }
+}
+
 export const register: Register = on => {
   mapNu = undefined
   standaard = null
@@ -3620,77 +3690,15 @@ export const register: Register = on => {
     // The code is case-sensitive: taken from the arguments as typed, not from the lower-cased wish.
     if (/^tegoed\b/.test(wens)) {
       const code = codeVan(e.args ?? '')
-      try {
-        const t = await leesTegoedHier($)
-        if (!code) return { text: tr(`Tegoed: ${dollar(saldo(t))}. Nieuw tegoed: /tokensaver tegoed <code>.`, `Credit: ${dollar(saldo(t))}. To add credit: /tokensaver credit <code>.`) }
-        // a licence from the seller (tl1...): kept only when it is signed for this computer
-        if (/^tl1\./.test(code)) {
-          const was = await $.fs.read(await licentiePad($)).catch(() => '')
-          await $.fs.write(await licentiePad($), JSON.stringify({ token: code }))
-          openWeg()
-          if ((await echt($))?.licentie) return { text: tr('Licentie geactiveerd.', 'Licence activated.') }
-          await $.fs.write(await licentiePad($), was)
-          openWeg()
-
-          return { text: tr('Deze licentie is niet geldig op deze computer.', 'This licence is not valid on this computer.') }
+      if (!code) {
+        try {
+          const t = await leesTegoedHier($)
+          return { text: tr(`Tegoed: ${dollar(saldo(t))}. Nieuw tegoed: /tokensaver tegoed <code>.`, `Credit: ${dollar(saldo(t))}. To add credit: /tokensaver credit <code>.`) }
+        } catch {
+          return { text: tr('Het tegoed toevoegen is niet gelukt.', 'Adding the credit did not work.') }
         }
-        // the server binds the code to this computer and signs that; another computer is refused
-        const ruwNu = await leesTegoedRuw($)
-        const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'activeer', code, ...(ruwNu.v === 2 ? [await tegoedPad($)] : [])], { timeoutMs: 30_000 })
-        const c = r.exitCode === 0 ? leesCodeUit(r.stdout) : null
-        if (!c?.bewijs) return { text: r.stderr.trim() || tr('Deze code is niet geldig.', 'This code is not valid.') }
-        // the account model: the credit is on the account now; the answer brings the new balance
-        const st = ruwNu.v === 2 ? leesStandUit(r.stdout) : null
-        if (st && st.stand !== undefined) {
-          const bl2 = leesBijladenUit(r.stdout)
-          const isNieuw = !/"nieuw":false/.test(r.stdout)
-          await neemStand($, st as StandUit, x => {
-            const metCode = voegCode(x, { id: c.id, usd: c.usd, betaald: c.betaald, d: c.d }).tegoed
-            return bl2 ? { ...metCode, bijladen: bl2 } : metCode
-          })
-          const som = dollar(saldo(await leesTegoedHier($)))
-          const auto2 = bl2
-            ? tr(` Automatisch bijladen staat aan: ${dollar(bl2.bedrag)} erbij zodra je tegoed onder ${dollar(bl2.onder)} komt, hoogstens ${dollar(bl2.maand)} per maand. Uitzetten kan in de instellingen.`, ` Automatic top-up is on: ${dollar(bl2.bedrag)} is added when your credit drops below ${dollar(bl2.onder)}, at most ${dollar(bl2.maand)} a month. You can turn it off in the settings.`)
-            : ''
-          if (!isNieuw) return { text: tr(`Deze code staat al op je account. Tegoed: ${som}.${auto2}`, `This code is already on your account. Credit: ${som}.${auto2}`) }
-
-          return {
-            text: tr(
-              `Tegoed toegevoegd: ${dollar(c.usd)}${c.usd > c.betaald ? ` (betaald ${dollar(c.betaald)}, de rest is korting)` : ''}. Totaal tegoed op je account: ${som}.${auto2}`,
-              `Credit added: ${dollar(c.usd)}${c.usd > c.betaald ? ` (paid ${dollar(c.betaald)}, the rest is a discount)` : ''}. Total credit on your account: ${som}.${auto2}`,
-            ),
-          }
-        }
-        // bought with automatic top-ups: the server handed out this computer's right to ask for them
-        const bl = leesBijladenUit(r.stdout)
-        const auto = bl
-          ? tr(
-              ` Automatisch bijladen staat aan: ${dollar(bl.bedrag)} erbij zodra je tegoed onder ${dollar(bl.onder)} komt, hoogstens ${dollar(bl.maand)} per maand. Uitzetten kan in de instellingen.`,
-              ` Automatic top-up is on: ${dollar(bl.bedrag)} is added when your credit drops below ${dollar(bl.onder)}, at most ${dollar(bl.maand)} a month. You can turn it off in the settings.`,
-            )
-          : ''
-        // The code goes into the file as it is now: what another chat took off while the server was asked stays. A file that became
-        // an account file meanwhile goes back to the form this code was activated for, as before: the next start moves the code.
-        const isNieuw = await opTegoed<boolean>($, x => {
-          const v = voegCode(x.v === 1 ? x : ruwNu, c)
-          if (!v.nieuw && !bl) return { nieuw: null, uit: false }
-
-          return { nieuw: bl ? { ...v.tegoed, bijladen: bl } : v.tegoed, uit: v.nieuw }
-        })
-        if (!isNieuw) return { text: tr(`Deze code staat al op deze computer. Tegoed: ${dollar(saldo(t))}.${auto}`, `This code is already on this computer. Credit: ${dollar(saldo(t))}.${auto}`) }
-        openWeg()
-
-        const totaal = dollar(saldo(await leesTegoedHier($)))
-
-        return {
-          text: tr(
-            `Tegoed toegevoegd: ${dollar(c.usd)}${c.usd > c.betaald ? ` (betaald ${dollar(c.betaald)}, de rest is korting)` : ''}. Totaal tegoed: ${totaal}.${auto}`,
-            `Credit added: ${dollar(c.usd)}${c.usd > c.betaald ? ` (paid ${dollar(c.betaald)}, the rest is a discount)` : ''}. Total credit: ${totaal}.${auto}`,
-          ),
-        }
-      } catch {
-        return { text: tr('Het tegoed toevoegen is niet gelukt.', 'Adding the credit did not work.') }
       }
+      return { text: await voerCodeIn($, code) }
     }
     if (prijsMaand) {
       try {
@@ -3898,7 +3906,7 @@ export const register: Register = on => {
   // The settings page: three tabs, so each screen answers one question. Overzicht: what did it save and how is it set.
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   on('ui.render', { component: 'Pane', requestId: PANEEL }, async ($, e) => {
-    const { Box, Button, Text, Link } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown }
+    const { Box, Button, Text, Link, Input } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown; Input?: (p: { key: string; label?: string; placeholder?: string; submitLabel?: string; onSubmit: (value: string) => void }) => unknown }
     const nodeOntbreekt = await read($, nodeAtoom)
     /** The buy page as a link the surface itself opens (Claude Code 2.1.345 refuses $.ui.browse, so a Button cannot open it). Without
      * a Link the old button stays, which copies the address. */
@@ -4309,16 +4317,34 @@ export const register: Register = on => {
                 <Box flexDirection="column">
                   <Box>
                     {koopKnop('koop')}
-                    <Button
-                      key="code"
-                      label={tr('Code invoeren', 'Enter code')}
-                      onPress={async () => {
-                        // the same as /tokensaver credit <code> (tegoed in Dutch): the command is put ready in the prompt, the code is pasted behind it
-                        await $.ui.close({ id: PANEEL }).catch(() => null)
-                        const f = await $.prompt.fill({ text: tr('/tokensaver tegoed ', '/tokensaver credit '), mode: 'replace' }).catch(() => null)
-                        if (!f?.isFilled) $.ui.toast(tr('Typ /tokensaver tegoed en plak je code erachter.', 'Type /tokensaver credit and paste your code after it.'))
-                      }}
-                    />
+                    {/* the code is typed here, in the pane (the same as /tokensaver tegoed <code>): no prompt, so no sign-in. Without Input the button stays */}
+                    {Input ? (
+                      <Input
+                        key="code"
+                        label={tr('Code:', 'Code:')}
+                        placeholder={tr('plak je code', 'paste your code')}
+                        submitLabel={tr('activeren', 'activate')}
+                        onSubmit={async (value: string) => {
+                          const code = codeVan(value)
+                          if (!code) return
+                          $.ui.toast(tr('Code wordt gecontroleerd…', 'Checking code…'))
+                          $.ui.toast(await voerCodeIn($, code))
+                          await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                          meldVeilig($, 'actie', 'paneel', 'code')
+                        }}
+                      />
+                    ) : (
+                      <Button
+                        key="code"
+                        label={tr('Code invoeren', 'Enter code')}
+                        onPress={async () => {
+                          // the same as /tokensaver credit <code> (tegoed in Dutch): the command is put ready in the prompt, the code is pasted behind it
+                          await $.ui.close({ id: PANEEL }).catch(() => null)
+                          const f = await $.prompt.fill({ text: tr('/tokensaver tegoed ', '/tokensaver credit '), mode: 'replace' }).catch(() => null)
+                          if (!f?.isFilled) $.ui.toast(tr('Typ /tokensaver tegoed en plak je code erachter.', 'Type /tokensaver credit and paste your code after it.'))
+                        }}
+                      />
+                    )}
                   </Box>
                   <Text dimColor>{tr('Meer tegoed bij een groter bedrag', 'More credit for a larger amount')}:{' '}
                     {STAFFEL.filter(([, b]) => b > 0)
