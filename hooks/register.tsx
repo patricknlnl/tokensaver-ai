@@ -46,6 +46,9 @@ import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZ
 import { GEEN_NIVEAU, heeftZin, isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
 import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, KETEN_TOOL, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST, UITSLAG_TOOL, UITSLAGEN, ketenDrempel, ketenZin, ketenTekst, ketenTelling, leesOplossingen, ontdubbel, letterlijk, metKetenZin, stand as ketenStand } from './keten'
 import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst, verslagTekst } from './plak'
+import { meld, stuur, type Kop } from './meld'
+import { perVerzoek } from './perverzoek-meting'
+import { terugkijk } from './terugkijk'
 import type { Zin } from './toernooi'
 
 // One switch for all chats: LeanMap/off holds "1" when the saver is off. The kaart hook reads the same file.
@@ -91,6 +94,7 @@ const kijkNode = async ($: EngineInterface) => {
   try {
     const r = await $.process.run(['node', '--version'], { timeoutMs: 10_000 })
     ok = r.exitCode === 0 && Number(/^v(\d+)/.exec(String(r.stdout ?? '').trim())?.[1] ?? 0) >= 18 // tegoed.mjs needs fetch: node 18 or newer
+    nodeVersie = r.exitCode === 0 ? String(r.stdout ?? '').trim().slice(0, 20) : ''
   } catch {
     ok = false
   }
@@ -106,7 +110,57 @@ const kijkNode = async ($: EngineInterface) => {
   }
   if (weg) $.ui.toast(tr('tokensaver.ai: voor je tegoed heeft tokensaver.ai Node.js nodig. Installeer het via https://nodejs.org en start Claude Code opnieuw.', 'tokensaver.ai: tokensaver.ai needs Node.js for your credit. Install it from https://nodejs.org and restart Claude Code.'))
 }
+// kaart-hook.mjs (the map, the reading rules) runs as a hooks module: it needs node, so without node nothing runs and nothing is said.
+// Any problem (no run, a failing run, a timeout, bad JSON) gives null: the event goes on as it was.
+const kaartHook = async ($: EngineInterface, invoer: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
+  try {
+    if (await read($, nodeAtoom)) return null
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/kaart-hook.mjs`], { stdin: JSON.stringify(invoer), timeoutMs: 5000 })
+    if (r.exitCode !== 0) return null
+    const uit = JSON.parse(String(r.stdout ?? '').trim() || 'null')
+    const h = uit?.hookSpecificOutput
+    return h && typeof h === 'object' ? (h as Record<string, unknown>) : null
+  } catch (x) {
+    meldVeilig($, 'fout', 'kaart-hook', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
+    return null
+  }
+}
 const bestand = async ($: EngineInterface) => `${await map($)}/LeanMap/off`
+// The folder of meld.ts (meld.json, meld-uit, meld-gemeld). The map is remembered, so this costs no request.
+const lmVan = async ($: EngineInterface) => `${await map($)}/LeanMap`
+// A report never holds up or breaks the hook it comes from: it is not awaited, and its own failure is dropped.
+const meldVeilig = ($: EngineInterface, t: 'fout' | 'actie', plek: string, soort: string, regel?: string) => {
+  void lmVan($).then(l => meld($, l, t, plek, soort, regel)).catch(() => undefined)
+}
+// What a report carries about the computer (kop), no id: the plugin version (read once), Claude Code's version, the surface, the platform,
+// node (the version the start check found) and python (the command that found Pillow). The start check fills in node and python.
+let pluginVersie: string | undefined
+let nodeVersie = ''
+let meldSurface = ''
+const pluginVersieVan = async ($: EngineInterface) => {
+  pluginVersie ??= await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(t => String((JSON.parse(t) as { version?: unknown }).version ?? '').slice(0, 20)).catch(() => '')
+  return pluginVersie
+}
+const meldKop = async ($: EngineInterface): Promise<Kop> => ({
+  v: await pluginVersieVan($),
+  cc: await $.session.version().then(x => x.version, () => ''),
+  s: meldSurface,
+  os: await $.session.info().then(i => i.platform ?? '', () => ''),
+  node: nodeVersie,
+  py: (await pythonVinden)?.join(' ') ?? '',
+})
+// Sends the counts: at most once an hour, or at once when forced (the end of a session). Never throws.
+const meldStuur = async ($: EngineInterface, forceer = false) => stuur($, await lmVan($), await meldKop($), forceer)
+// The notice, once per computer (meld-gemeld), in the chosen language, shown as the Node.js notice is.
+const meldMelding = async ($: EngineInterface) => {
+  const merk = `${await lmVan($)}/meld-gemeld`
+  if (await $.fs.read(merk).then(() => true, () => false)) return
+  $.ui.toast(tr(
+    'tokensaver.ai stuurt anonieme foutmeldingen en gebruikstellingen (nooit bestandsinhoud of chattekst) om de plugin te verbeteren. Uitzetten: /tokensaver meld uit',
+    'tokensaver.ai sends anonymous error reports and usage counts (never file contents or chat text) to improve the plugin. Turn off: /tokensaver reports off',
+  ))
+  await $.fs.write(merk, '1').catch(() => undefined)
+}
 // The language the person sees (taal.ts): the choice in LeanMap/taal, else Claude Code's own `language` setting, else English.
 const huisVan = async ($: EngineInterface) => (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
 // Per Claude account: the counters the panel adds up (savings, cash total, damage, look-back, per request, image reads) belong to the
@@ -1147,9 +1201,24 @@ const leesBeeld = async ($: EngineInterface) => {
   try {
     beeldKeuzeNu = await leesBeeldKeuze($)
     return beeldKeuzeNu !== '' && (await magHier($, 'beeld'))
-  } catch {
+  } catch (x) {
+    meldVeilig($, 'fout', 'beeld', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
     return false
   }
+}
+// The beeld script runs under the first Python that has Pillow: python, python3 (Mac, Linux) or py -3 (Windows). Looked for once
+// (the promise is kept) and again at each session start; null when none works, then the tool is not offered and the keten refusal
+// says what is missing.
+let pythonVinden: Promise<string[] | null> | null = null
+const pythonMetPIL = ($: EngineInterface) => {
+  pythonVinden ??= (async () => {
+    for (const kandidaat of [['python'], ['python3'], ['py', '-3']]) {
+      const r = await $.process.run([...kandidaat, '-c', 'import PIL'], { timeoutMs: 10_000 }).catch(() => null)
+      if (r?.exitCode === 0) return kandidaat
+    }
+    return null
+  })()
+  return pythonVinden
 }
 const stopWarm = () => {
   warmTimer?.cancel()
@@ -1481,7 +1550,9 @@ const rekenTerug = async ($: EngineInterface) => {
   if (terugBezig) return null
   terugBezig = true
   try {
-    await $.process.run(['node', `${$.plugin.root}/hooks/terugkijk.mjs`, '7', '--uit', await terugPad($)], { timeoutMs: 300_000 })
+    // Without Node.js the module counts the same (terugkijk.ts); with node the script does it outside the plugin's own process.
+    if (await read($, nodeAtoom)) await terugkijk($, { days: 7, projecten: `${await huisVan($)}/.claude/projects`, uit: await terugPad($) })
+    else await $.process.run(['node', `${$.plugin.root}/hooks/terugkijk.mjs`, '7', '--uit', await terugPad($)], { timeoutMs: 300_000 })
 
     return await leesTerug($)
   } catch {
@@ -1512,7 +1583,9 @@ const perVerzoekBij = async ($: EngineInterface) => {
   if (!moetPerVerzoek(await leesPV($), await $.clock.now(), sinds)) return
   pvBezig = true
   try {
-    await $.process.run(['node', `${$.plugin.root}/hooks/perverzoek.mjs`, '--sinds', sinds, '--uit', await perVerzoekPad($)], { timeoutMs: 600_000 })
+    // Without Node.js the module counts the same (perverzoek-meting.ts).
+    if (await read($, nodeAtoom)) await perVerzoek($, { sinds, projecten: `${await huisVan($)}/.claude/projects`, uit: await perVerzoekPad($) })
+    else await $.process.run(['node', `${$.plugin.root}/hooks/perverzoek.mjs`, '--sinds', sinds, '--uit', await perVerzoekPad($)], { timeoutMs: 600_000 })
   } finally {
     pvBezig = false
   }
@@ -2048,7 +2121,8 @@ const ketenStart = async ($: EngineInterface, drempel: string) => {
       .read(`${root}/.claude-plugin/plugin.json`)
       .then(t => String((JSON.parse(t) as { version?: unknown }).version ?? ''), () => '')
     await ketenLog($, { k: 'start', drempel, versie: logSoort(versie, 20), bron: /\/(?:plugins\/cache|\.claude\/tokensaver\.ai)(?:\/|$)/.test(root) ? 'uitgave' : 'map' })
-  } catch {
+  } catch (x) {
+    meldVeilig($, 'fout', 'keten', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
     // the log never stands in the way of the session
   }
 }
@@ -2260,7 +2334,7 @@ const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javasc
     const start = await $.clock.now().catch(() => 0)
     tekenend++
     const r = await $.process
-      .run(['python', `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), 'dicht', `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
+      .run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), 'dicht', `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
         timeoutMs: 30_000,
       })
       .finally(() => {
@@ -2478,7 +2552,10 @@ export const register: Register = on => {
     korter.set(e.tool, d.description.length - (k + staart).length)
 
     return denkBreek ? { ...d, description: k + staart, breakPromptCache: true } : { ...d, description: k + staart }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.describe', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // A chat keeps the tools it began with, also after compacting or a resume: one that began before this has the rarely used ones in every request.
   // Sending a shorter list costs the whole cache once, so that waits for a moment when the cache is cold or the chat was just compacted.
@@ -2490,7 +2567,10 @@ export const register: Register = on => {
     await doorLog($, { k: 'toegestaan', tool: e.tool, ...(typeof (e.input as { command?: unknown })?.command === 'string' ? { opdracht: ((e.input as { command: string }).command).slice(0, 200) } : {}) }).catch(() => undefined)
 
     return { ...r, decision: 'allow', reason: tr('tokensaver.ai doorwerken: deze opdracht leest alleen', 'tokensaver.ai keep working: this command only reads') }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.check', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   on('session.compact', async ($, e, next) => {
     const r = await next(e)
@@ -2552,7 +2632,10 @@ export const register: Register = on => {
     if (e.trigger === 'manual' && !opnieuw && !(await lees($))) await nieuweLijst($)
 
     return r
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'session.compact', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
   // Every answered request, of the main chat and of subagents: the dollars are counted from what the API reports.
   on('turn.step', async function* ($, e, next) {
     stappen.set(e.agentId ?? '', (stappen.get(e.agentId ?? '') ?? 0) + 1)
@@ -2639,7 +2722,10 @@ export const register: Register = on => {
     }
 
     return next(e)
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'turn.start', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // A subagent does not talk to the user: the tools for that stay with the main chat.
   on('tool.offer', async ($, e, next) => {
@@ -2661,7 +2747,10 @@ export const register: Register = on => {
     }
 
     return isWeg ? { isOffered: false } : r
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.offer', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // The tournament sentence at the end of the system prompt, as `--append-system-prompt` put it when it was measured, at level max only.
   // Made once per message of the person, before that message's requests; a subagent has its own prompt and never gets it.
@@ -2690,7 +2779,10 @@ export const register: Register = on => {
     } catch {
       return r
     }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'prompt.compose', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // Beta, off unless LeanMap/indexbeeld holds 1: the memory index (MEMORY.md) is not carried as text in every request.
   // It is kept as a file, and one line asks the model to Read it, which gives it back as images. A context block is text only.
@@ -2711,7 +2803,10 @@ export const register: Register = on => {
     } catch {
       return r
     }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'prompt.context', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
   // What the engine tells every chat and subagent at its start, in short. The whole text is in a file or comes when it is needed.
   on('prompt.attachment', async ($, e, next) => {
     const r = await next(e)
@@ -2740,7 +2835,10 @@ export const register: Register = on => {
     if (n !== t) await eenmaal($, `${e.type}|${e.agentId ?? ''}|${t.length}`, t.length, n.length)
 
     return n === t ? r : { ...r, text: n }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'prompt.attachment', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // Every tool call. The first of the tool.call hooks, so the outermost: the log book sees what the others made of the result.
   on('tool.call', async ($, e, next) => {
@@ -2806,7 +2904,10 @@ export const register: Register = on => {
     }
 
     return uitkomst
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // The instructions of a tool server arrive together with its tools, or with the first call of one.
   on('tool.call', { tool: 'ToolSearch' }, async ($, e, next) => {
@@ -2820,7 +2921,10 @@ export const register: Register = on => {
     const uit = await geef($, e.agentId ?? '', v => gevonden.some(x => typeof x === 'string' && x.startsWith(v)))
 
     return uit.length ? { ...ran, context: [...(ran.context ?? []), ...uit] } : ran
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // Agents of one kind started together: the first writes the cache, the others follow a few seconds later and read it.
   const starts = new Map<string, { eerste: number; laatst: number }>()
@@ -2907,7 +3011,10 @@ export const register: Register = on => {
     }
 
     return gestart
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'agent.spawn', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // More per request (samen.ts): after a row of requests with one reading command each, one line to take the next reads together.
   for (const tool of ['Bash', 'PowerShell'] as const)
@@ -2925,7 +3032,10 @@ export const register: Register = on => {
       } catch {
         return ran
       }
-    }).catch(($, e, next) => next(e))
+    }).catch(async ($, e, next) => {
+      meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+      return next(e)
+    })
 
   // A search (Grep) in an earlier chat, a .jsonl under .claude/projects: once per chat and per subagent, how the map reads it for
   // less. Here and not in kaart-hook.mjs: that hook started node for every search, about 90 ms each, for a tip that rarely comes.
@@ -2936,6 +3046,7 @@ export const register: Register = on => {
       const wie = e.agentId ?? ''
       const p = e.path
       if (ran.deny !== undefined || chatTip.has(wie) || typeof p !== 'string' || /^[\\/]{2}/.test(p) || !/\.jsonl$/i.test(p)) return ran
+      if (await read($, nodeAtoom)) return ran // the tip names node: without node it is left out
       const vol = /^(?:[a-z]:)?[\\/]/i.test(p) ? p : `${(await $.session.cwd()).replace(/[\\/]+$/, '')}/${p}`
       if (!/[\\/]\.claude[\\/]projects[\\/]/i.test(vol) || (await lees($)) || (await leesKaartUit($)) || !(await magHier($, 'kaart'))) return ran
       if ((await $.fs.stat(vol)).kind !== 'file') return ran
@@ -2945,10 +3056,31 @@ export const register: Register = on => {
       void logRegel($, promptRegel(e.agentId, 'tip-chat', tipZin.length))
 
       return { ...ran, context: [...(ran.context ?? []), tipZin] }
+    } catch (x) {
+      meldVeilig($, 'fout', 'chat-tip', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
+      return ran
+    }
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
+
+  // The kaart and lean-browser skills need node for their scripts: without node their text is one line that says so.
+  on('skill.prompt', async ($, e, next) => {
+    const ran = await next(e)
+    const gebruik = /^(?:tokensaver-ai:)?(kaart|lean-browser)$/.exec(String(e.skill ?? ''))?.[1]
+    if (gebruik) meldVeilig($, 'actie', 'skill', gebruik)
+    try {
+      if (!/^(?:tokensaver-ai:)?(?:kaart|lean-browser)$/.test(String(e.skill ?? '')) || !(await read($, nodeAtoom))) return ran
+      const anders = /lean-browser$/.test(String(e.skill)) ? 'use another browser tool instead' : 'read the file with Read (offset/limit) instead'
+      return { ...ran, text: `This skill needs Node.js (https://nodejs.org), which is not on this computer; ${anders}.` }
     } catch {
       return ran
     }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'skill.prompt', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   let tip = false
   const eerder = new Map<string, number>() // shortened commands of this chat, to take off a later #full
@@ -3033,7 +3165,10 @@ export const register: Register = on => {
       await telSchade($, 'kort', 1, 0).catch(() => undefined)
 
       return { result: { ...o, stdout: t }, ...(ran.context ? { context: ran.context } : {}) }
-    }).catch(($, e, next) => next(e))
+    }).catch(async ($, e, next) => {
+      meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+      return next(e)
+    })
 
   // The long text answer of another MCP server's tool (the text of a web page, a document from a connector) as one image, like long
   // command output: same rules, same counting (uitvoerBeeld). Only an MCP tool: for a built-in tool that has run (WebFetch, WebSearch,
@@ -3066,7 +3201,10 @@ export const register: Register = on => {
     } catch {
       return ran
     }
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.run', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   // Enforced: a Read of a whole text or code file is answered with images of it (beeld.ts says when not, and in which letters).
   // Whatever goes wrong or does not pay, Read itself answers. At most two drawings at a time: a row of subagents that all read
@@ -3095,7 +3233,7 @@ export const register: Register = on => {
     const start = await $.clock.now().catch(() => 0)
     tekenend++
     const r = await $.process.run(
-      ['python', `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(totaal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, i.tool_use_id.replace(/[^\w-]/g, '').slice(-40)],
+      [...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(totaal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, i.tool_use_id.replace(/[^\w-]/g, '').slice(-40)],
       { timeoutMs: 30_000 },
     ).finally(() => {
       tekenend--
@@ -3134,9 +3272,13 @@ export const register: Register = on => {
     })
 
     return { result: { type: 'text', file: { filePath: pad, content: kop, numLines: u.regels, startLine: 1, totalLines: totaal } }, content: [{ type: 'text', text: kop }, ...beelden] } as never
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.run', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   on('tool.run', { tool: BEELD_TOOL }, async ($, e) => {
+    meldVeilig($, 'actie', 'tool', 'beeld')
     const i = e as unknown as { path?: unknown; offset?: unknown; limit?: unknown; agentId?: string; tool_use_id: string }
     if (typeof i.path !== 'string' || !i.path) return { deny: 'path is missing' }
     if (vanzelf.uit.beeld) {
@@ -3150,7 +3292,7 @@ export const register: Register = on => {
     const aantal = typeof i.limit === 'number' && i.limit >= 1 ? Math.floor(i.limit) : 400
     const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40) || `t${start}`
     const r = await $.process.run(
-      ['python', `${$.plugin.root}/hooks/beeld.py`, i.path, String(eerste), String(aantal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, naam],
+      [...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, i.path, String(eerste), String(aantal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, naam],
       { timeoutMs: 30_000 },
     )
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
@@ -3195,6 +3337,7 @@ export const register: Register = on => {
   // keten: begin. De keten (bèta): het werk van schrijvers als één dicht beeld. Alleen het beeld-deel telt, als beeld (beeld-tel, actie 'keten').
   // Goedkopere schrijvers tellen nooit, en er wordt niets geboekt of afgerekend (audit B60 bewaakt dat).
   on('tool.run', { tool: KETEN_TOOL }, async ($, e) => {
+    meldVeilig($, 'actie', 'tool', 'keten')
     const i = e as unknown as { oplossingen?: unknown; toetsen?: unknown; tool_use_id: string }
     if (!(await leesKeten($))) return { deny: 'The chain (keten) is off. Read the work with Read.' }
     const lijst = leesOplossingen(i.oplossingen)
@@ -3228,7 +3371,7 @@ export const register: Register = on => {
     const m = (await map($)).replaceAll('\\', '/')
     const pad = `${m}/LeanMap/keten-${naam}.txt`
     await $.fs.write(pad, samen)
-    const r = await $.process.run(['python', `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(regels), 'dicht', `${m}/LeanMap/beeld-uit`, `keten-${naam}`], { timeoutMs: 60_000 })
+    const r = await $.process.run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(regels), 'dicht', `${m}/LeanMap/beeld-uit`, `keten-${naam}`], { timeoutMs: 60_000 })
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
     const ms = (await $.clock.now().catch(() => 0)) - start
     const isToetsen = i.toetsen === true
@@ -3295,6 +3438,7 @@ export const register: Register = on => {
     return { result: kopTekst, content: [{ type: 'text', text: kopTekst }, ...beelden, ...(lijstTekst ? [{ type: 'text', text: `Exact, per line:\n${lijstTekst}` }] : [])] } as never
   })
   on('tool.run', { tool: UITSLAG_TOOL }, async ($, e) => {
+    meldVeilig($, 'actie', 'tool', 'keten_uitslag')
     const i = e as unknown as { gekozen?: unknown; uitslag?: unknown; reden?: unknown }
     if (!(await leesKeten($))) return { deny: 'The chain (keten) is off.' }
     if (typeof i.uitslag !== 'string' || !UITSLAGEN.has(i.uitslag)) return { deny: 'uitslag must be akkoord, verbeterd or afgekeurd.' }
@@ -3311,27 +3455,86 @@ export const register: Register = on => {
   try {
     on('classic.SessionStart', async ($, e, next) => {
       await openHier($).catch(() => undefined)
+      const ran = await next(e)
+      const h = await kaartHook($, { ...e })
+      return typeof h?.additionalContext === 'string' ? { ...ran, additionalContext: [...(ran.additionalContext ?? []), h.additionalContext] } : ran
+    }).catch(async ($, e, next) => {
+      meldVeilig($, 'fout', 'classic.SessionStart', next.error.kind, next.error.message ?? '')
       return next(e)
-    }).catch(($, e, next) => next(e))
+    })
+    on('classic.SubagentStart', async ($, e, next) => {
+      const ran = await next(e)
+      const h = await kaartHook($, { ...e })
+      return typeof h?.additionalContext === 'string' ? { ...ran, additionalContext: [...(ran.additionalContext ?? []), h.additionalContext] } : ran
+    }).catch(async ($, e, next) => {
+      meldVeilig($, 'fout', 'classic.SubagentStart', next.error.kind, next.error.message ?? '')
+      return next(e)
+    })
+    // The map's Read and Skill rules: the classic PreToolUse, beneath every tool.call hook (so the order with the other Read hooks stays as it was).
+    // Its envelope carries no agentId, while kaart-hook.mjs counts per agent (a subagent reads more before it is cut): tool.call, above it,
+    // notes the agent of each call by its tool_use_id.
+    const agentVan = new Map<string, string>()
+    for (const tool of ['Read', 'Skill'] as const)
+      on('tool.call', { tool }, async ($, e, next) => {
+        if (e.agentId === undefined) return next(e)
+        agentVan.set(e.tool_use_id, e.agentId)
+        try {
+          return await next(e)
+        } finally {
+          agentVan.delete(e.tool_use_id)
+        }
+      })
+    for (const tool of ['Read', 'Skill'] as const)
+      on('classic.PreToolUse', { tool }, async ($, e, next) => {
+        const ran = await next(e)
+        if (ran.deny !== undefined) return ran
+        const env = e as unknown as { tool: string; tool_use_id: string; agentId?: string; agentType?: string; [argument: string]: unknown }
+        const { tool: naam, tool_use_id: gebruik, agentId, agentType, ...args } = env
+        const info = await $.session.info().catch(() => undefined)
+        const h = await kaartHook($, {
+          hook_event_name: 'PreToolUse',
+          session_id: await $.session.id(),
+          cwd: await $.session.cwd(),
+          transcript_path: info?.transcriptPath ?? '',
+          tool_name: naam,
+          tool_use_id: gebruik,
+          tool_input: args,
+          ...((agentId ?? agentVan.get(gebruik)) !== undefined ? { agent_id: agentId ?? agentVan.get(gebruik), agent_type: agentType ?? '' } : {}),
+        })
+        if (!h) return ran
+        if (h.permissionDecision === 'deny') return { deny: String(h.permissionDecisionReason ?? '') }
+        return {
+          ...ran,
+          ...(h.updatedInput && typeof h.updatedInput === 'object' ? { updatedInput: h.updatedInput as Record<string, unknown> } : {}),
+          ...(typeof h.additionalContext === 'string' ? { additionalContext: [...(ran.additionalContext ?? []), h.additionalContext] } : {}),
+        }
+      }).catch(async ($, e, next) => {
+        meldVeilig($, 'fout', 'classic.PreToolUse', next.error.kind, next.error.message ?? '')
+        return next(e)
+      })
   } catch {
     // an engine without the classic events: kaart-hook.mjs keeps reading what session.start wrote
   }
 
   on('session.start', async ($, e, next) => {
+    meldSurface = String(e.surface ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 20)
     await leesTaal($).catch(() => undefined)
+    void meldMelding($).catch(() => undefined) // the language is known now
+    meldVeilig($, 'actie', 'sessie', 'start')
     await openHier($).catch(() => undefined) // LeanMap/open.json first: kaart-hook.mjs reads it at the start of the session
     await voegOudeMapSamen($).catch(() => undefined)
     await $.command.register({
       name: 'tokensaver',
       description: tr('tokensaver.ai aan of uit', 'tokensaver.ai on or off'),
       argumentHint: tr(
-        '[aan|uit|hulpmodel opus|hulpmodel sonnet|hulpmodel uit|hulpdenken laag|hulpdenken middel|hulpdenken uit|venster <tokens>|venster auto|venster uit|instellingen|abonnement <prijs per maand>|tegoed <code>]',
-        '[on|off|subagent-model opus|subagent-model sonnet|subagent-model off|subagent-thinking low|subagent-thinking medium|subagent-thinking off|window <tokens>|window auto|window off|settings|subscription <price per month>|credit <code>]',
+        '[aan|uit|hulpmodel opus|hulpmodel sonnet|hulpmodel uit|hulpdenken laag|hulpdenken middel|hulpdenken uit|venster <tokens>|venster auto|venster uit|meld uit|meld aan|instellingen|abonnement <prijs per maand>|tegoed <code>]',
+        '[on|off|subagent-model opus|subagent-model sonnet|subagent-model off|subagent-thinking low|subagent-thinking medium|subagent-thinking off|window <tokens>|window auto|window off|reports off|reports on|settings|subscription <price per month>|credit <code>]',
       ),
       immediate: true,
     })
     beeldAanNu = await leesBeeld($)
-    const beeldTool = beeldAanNu && !(await isVanzelfUit($, 'beeld'))
+    pythonVinden = null
+    const beeldTool = beeldAanNu && !(await isVanzelfUit($, 'beeld')) && (await pythonMetPIL($)) !== null
     if (beeldTool) await $.tool.register({ name: BEELD_NAAM, description: BEELD_TEKST, inputSchema: BEELD_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
     const ketenAan = await leesKetenDrempel($)
     if (ketenAan) {
@@ -3399,7 +3602,7 @@ export const register: Register = on => {
   // What is still in memory of the log book goes to disk when the session ends (at most 2 seconds).
   on('session.end', async ($, e, next) => {
     // and what was taken off here goes to the server (tegoed per account), within the same wait
-    await Promise.race([Promise.all([bewaarLog($), stuurAf($, true).catch(() => undefined)]), $.clock.sleep(2000).catch(() => undefined)])
+    await Promise.race([Promise.all([bewaarLog($), stuurAf($, true).catch(() => undefined), meldStuur($, true).catch(() => undefined)]), $.clock.sleep(2000).catch(() => undefined)])
 
     return next(e)
   })
@@ -3408,6 +3611,9 @@ export const register: Register = on => {
     await leesTaal($).catch(() => undefined)
     // English and Dutch words both work: the English ones are turned into the Dutch ones (opdracht.ts)
     const wens = wensVan(e.args ?? '')
+    const onderdeel = /^(aan|uit|instellingen|hulpmodel|hulpdenken|abonnement|tegoed|doorwerken|venster|meld)\b/.exec(wens)?.[1] ?? (wens === '' ? 'geen' : 'onbekend')
+    // the reports switch itself is not counted: off means nothing more is kept
+    if (onderdeel !== 'meld') meldVeilig($, 'actie', 'commando', onderdeel)
     const hulp = /^hulpmodel (opus|sonnet|uit)$/.exec(wens)?.[1]
     const denk = /^hulpdenken (laag|middel|uit)$/.exec(wens)?.[1]
     const prijsMaand = /^abonnement (\d+(?:[.,]\d+)?)$/.exec(wens)?.[1]
@@ -3543,6 +3749,15 @@ export const register: Register = on => {
 
       return { text: `${tr(`Samenvatten (autocompact): ${vensterNaam(v.keuze)}${(await lees($)) ? ' (tokensaver staat uit: Claude Code kiest)' : ''}.`, `Compacting (autocompact): ${vensterNaam(v.keuze)}${(await lees($)) ? ' (tokensaver is off: Claude Code decides)' : ''}.`)} ${vensterNuTekst(v)}`.trim() }
     }
+    const meldWens = /^meld (uit|aan)$/.exec(wens)?.[1]
+    if (meldWens) {
+      // like on and off: a file under LeanMap says it; meld uit makes it, meld aan takes it away
+      await (meldWens === 'uit' ? $.fs.write(`${await map($)}/LeanMap/meld-uit`, '1') : $.fs.remove(`${await map($)}/LeanMap/meld-uit`)).catch(() => undefined)
+      // what was counted but not yet sent goes too, so turning it on again later sends nothing from before
+      if (meldWens === 'uit') await $.fs.remove(`${await map($)}/LeanMap/meld.json`).catch(() => undefined)
+      return { text: meldWens === 'uit' ? tr('tokensaver.ai stuurt geen meldingen meer. Weer aan: /tokensaver meld aan.', 'tokensaver.ai no longer sends reports. On again: /tokensaver reports on.') : tr('tokensaver.ai stuurt weer anonieme meldingen. Uit: /tokensaver meld uit.', 'tokensaver.ai sends anonymous reports again. Off: /tokensaver reports off.') }
+    }
+    if (wens === 'meld') return { text: tr('Gebruik: /tokensaver meld uit of /tokensaver meld aan.', 'Use: /tokensaver reports off or /tokensaver reports on.') }
     if (wens === 'instellingen') {
       const r = await openPaneel($).catch(() => null)
 
@@ -3551,8 +3766,8 @@ export const register: Register = on => {
     if (wens !== '' && wens !== 'aan' && wens !== 'uit' && !hulp && !denk)
       return {
         text: tr(
-          'Gebruik: /tokensaver aan, /tokensaver uit, /tokensaver hulpmodel opus, sonnet of uit, /tokensaver hulpdenken laag, middel of uit, /tokensaver venster 200000, auto of uit, of /tokensaver instellingen',
-          'Use: /tokensaver on, /tokensaver off, /tokensaver subagent-model opus, sonnet or off, /tokensaver subagent-thinking low, medium or off, /tokensaver window 200000, auto or off, or /tokensaver settings',
+          'Gebruik: /tokensaver aan, /tokensaver uit, /tokensaver hulpmodel opus, sonnet of uit, /tokensaver hulpdenken laag, middel of uit, /tokensaver venster 200000, auto of uit, /tokensaver meld uit of aan, of /tokensaver instellingen',
+          'Use: /tokensaver on, /tokensaver off, /tokensaver subagent-model opus, sonnet or off, /tokensaver subagent-thinking low, medium or off, /tokensaver window 200000, auto or off, /tokensaver reports off or on, or /tokensaver settings',
         ),
       }
     try {
@@ -3586,7 +3801,10 @@ export const register: Register = on => {
     void logRegel($, promptRegel(undefined, 'aanuit', regel.length))
 
     return next({ ...e, context: [...(e.context ?? []), regel] })
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'prompt.submit', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   on('turn.complete', async ($, e, next) => {
     try {
@@ -3636,8 +3854,13 @@ export const register: Register = on => {
     }
     if (!e.agentId && (await ververs($))) $.ui.log(`tokensaver.ai: ${cijfers(await read($, stand))}`)
 
+    void meldStuur($).catch(() => undefined) // at most once an hour (meld.ts)
+
     return next(e)
-  }).catch(($, e, next) => next(e))
+  }).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'turn.complete', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)

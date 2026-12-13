@@ -11,6 +11,7 @@ const EERSTE: [RegExp, string][] = [
   [/^credit\b/, 'tegoed'],
   [/^keep[- ]?working\b/, 'doorwerken'],
   [/^window\b/, 'venster'],
+  [/^reports\b/, 'meld'],
 ]
 const TWEEDE: Record<string, string> = { off: 'uit', low: 'laag', medium: 'middel' }
 
@@ -24,6 +25,8 @@ export const wensVan = (args: string) => {
     }
   const m = /^(hulpmodel|hulpdenken|doorwerken|venster) (off|low|medium)$/.exec(w)
   if (m) w = `${m[1]} ${TWEEDE[m[2] as string]}`
+  const r = /^meld (off|on)$/.exec(w)
+  if (r) w = `meld ${r[1] === 'off' ? 'uit' : 'aan'}`
 
   return w.replace(/^doorwerken (\d{1,2}) ?(?:h|hrs?|hours?)$/, 'doorwerken $1')
 }
