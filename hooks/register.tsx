@@ -2,6 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, SessionContextBreakdown } from 'claude-code'
 
 import type { Paneel, Stand } from '../types'
+// The ticket per account (tegoed.mjs kaartje), added to the buy address as k; empty when none could be had (then no k, never an error).
+let koopTicket = ''
+let paneelVerversen: { cancel: () => void } | null = null
 import { DUW, DUW_EN, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwerk'
 import { codeVan, vensterVan, wensVan } from './opdracht'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
@@ -494,7 +497,8 @@ const boekTegoed = async ($: EngineInterface, erbij: SpaarBoek) => {
   if (r.isOp) $.ui.toast(tr(`tokensaver.ai: je tegoed is op: de tokensaver-techniek staat uit. Tegoed kopen: ${koopAdres()}`, `tokensaver.ai: your credit is used up: tokensaver's technique is off. Buy credit: ${koopAdres()}`))
 }
 /** The buy page in the language the plugin speaks (the shop would otherwise follow the browser's language). */
-const koopAdres = () => `${KOOP}?taal=${taal()}&van=plugin` // van=plugin: the server counts buy clicks from the plugin apart from the site's
+// The ticket per account (tegoed.mjs kaartje), added to the buy address as k; empty when none could be had (then no k, never an error).
+const koopAdres = () => `${KOOP}?taal=${taal()}&van=plugin${koopTicket ? `&k=${encodeURIComponent(koopTicket)}` : ''}` // van=plugin: the server counts buy clicks from the plugin apart from the site's
 /** The buy page in the browser; where that cannot open (Claude Code 2.1.345 refuses $.ui.browse), its address on the clipboard of
  * the surface that was pressed and in a toast. The panel also draws the address as a Link, which every surface opens itself. */
 const koop = async ($: EngineInterface, surface?: string) => {
@@ -547,6 +551,37 @@ const tegoedNode = async ($: EngineInterface, ...args: (string | string[])[]): P
   const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, ...args.flat()], { timeoutMs: 60_000 }).catch(() => null)
 
   return leesStandUit(r?.stdout ?? '')
+}
+/** The buy ticket for this account: asked once the balance is known, and again while it is missing. Failure leaves it empty. */
+// One ask at a time and at most one a minute: a server without the route, or one that refuses, is not asked again at every render.
+let kaartjeBezig = false
+let kaartjeNa = 0
+const haalKaartje = async ($: EngineInterface, opnieuw = false) => {
+  if (koopTicket || !BETALEN_AAN || kaartjeBezig) return
+  const nu = await $.clock.now()
+  if (!opnieuw && nu < kaartjeNa) return
+  kaartjeBezig = true
+  kaartjeNa = nu + 60_000
+  try {
+    const pad = await tegoedPad($)
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'kaartje', pad, await vandaag($), ...(await overzichtArg($))], { timeoutMs: 60_000 }).catch(() => null)
+    const m = /"kaartje"\s*:\s*"([A-Za-z0-9_-]{1,40})"/.exec(r?.stdout ?? '')
+    if (m) koopTicket = m[1] ?? ''
+  } catch {
+  } finally {
+    kaartjeBezig = false
+  }
+}
+/** While the settings pane is open: the balance once a minute (and the ticket while missing). Stops at the first minute the pane is shut. */
+const paneelTikken = ($: EngineInterface): void => {
+  paneelVerversen = $.clock.after(60_000, async () => {
+    paneelVerversen = null
+    const open = await $.ui.panes().then(l => l.some(q => q.id === PANEEL), () => false)
+    if (!open) return
+    await haalStand($).catch(() => undefined)
+    if (!koopTicket) await haalKaartje($)
+    paneelTikken($)
+  })
 }
 // The Overview tab's numbers go with the balance check, for the owner's dashboard: numbers and the version only (no names, paths or
 // text), as base64url JSON in one argument (safe on a Windows command line). Whatever fails here, the check goes without them.
@@ -3304,6 +3339,7 @@ export const register: Register = on => {
     void eersteStart($).catch(() => undefined)
     // the balance first (it may say the welcome was had), then the welcome; neither is waited for
     const start = haalStand($)
+      .then(() => haalKaartje($, true)) // a new session tries again at once
       .catch(() => undefined)
       .then(() => vraagWelkom($))
       .catch(() => undefined)
@@ -3616,14 +3652,19 @@ export const register: Register = on => {
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   on('ui.render', { component: 'Pane', requestId: PANEEL }, async ($, e) => {
     const { Box, Button, Text, Link } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown }
-    /** The buy page as a link the surface itself opens (an anchor on desktop and phone, OSC 8 in a terminal): a plugin may no longer
-     * open a browser, a link it may draw. Where Link is missing, the address as text. */
-    const koopLink = (sleutel: string) => (
-      <Text key={sleutel} dimColor>
-        {tr('Of open: ', 'Or open: ')}
-        {Link ? <Link href={koopAdres()} label={koopAdres()} /> : koopAdres()}
-      </Text>
-    )
+    /** The buy page as a link the surface itself opens (Claude Code 2.1.345 refuses $.ui.browse, so a Button cannot open it). Without
+     * a Link the old button stays, which copies the address. */
+    const koopKnop = (sleutel: string) =>
+      Link ? (
+        <Text key={sleutel} bold>
+          <Link href={koopAdres()} label={tr('[ Tegoed kopen ]', '[ Buy credit ]')} />
+        </Text>
+      ) : (
+        <Button key={sleutel} variant="primary" label={tr('Tegoed kopen', 'Buy credit')} onPress={async p => koop($, p?.surface)} />
+      )
+    // while the pane is open the balance is asked at most once a minute (after buying the credit it shows); the timer stops when the pane closes
+    if (!koopTicket) void haalKaartje($) // not waited on in the render: the next render has it
+    if (!paneelVerversen) paneelTikken($)
     const meter = await paneelMeter($)
     const taalNu = await leesTaal($).catch(() => taal())
     const isTaalGekozen = leesKeuze(await $.fs.read(await taalPad($)).catch(() => '')) !== null
@@ -3726,10 +3767,7 @@ export const register: Register = on => {
             ? tr('Tegoed op: de techniek staat uit. De gratis instellingen werken door.', 'Credit used up: the technique is off. The free settings keep working.')
             : tr(`Tegoed bijna op: nog ${usd(tegoedNu)}.`, `Credit nearly used up: ${usd(tegoedNu)} left.`)}
         </Text>
-        <Box>
-          <Button key="koop-let" variant="primary" label={tr('Tegoed kopen', 'Buy credit')} onPress={async p => koop($, p?.surface)} />
-        </Box>
-        {koopLink('koop-let-link')}
+        <Box>{koopKnop('koop-let')}</Box>
       </Box>
     )
     const DEELNAAM: Record<string, string> =
@@ -4015,12 +4053,7 @@ export const register: Register = on => {
               {BETALEN_AAN && (
                 <Box flexDirection="column">
                   <Box>
-                    <Button
-                      key="koop"
-                      variant="primary"
-                      label={tr('Tegoed kopen', 'Buy credit')}
-                      onPress={async p => koop($, p?.surface)}
-                    />
+                    {koopKnop('koop')}
                     <Button
                       key="code"
                       label={tr('Code invoeren', 'Enter code')}
@@ -4032,7 +4065,6 @@ export const register: Register = on => {
                       }}
                     />
                   </Box>
-                  {koopLink('koop-link')}
                   <Text dimColor>{tr('Meer tegoed bij een groter bedrag', 'More credit for a larger amount')}:{' '}
                     {STAFFEL.filter(([, b]) => b > 0)
                       .map(([v, b]) => `${tr('vanaf', 'from')} $${v} +${Math.round(b * 100)}%`)

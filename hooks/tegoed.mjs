@@ -6,6 +6,7 @@
 //   node tegoed.mjs bijladen <tegoed.json>  an automatic top-up on the kept card: prints {code} (with its proof) or {fout, uit}
 //   node tegoed.mjs stand <tegoed.json> aan|uit   turns automatic top-ups on or off at the server: prints {aan} or {fout}
 //   node tegoed.mjs welkom [<tegoed.json>]  asks the one welcome credit for this computer and account: prints {code} or {fout, klaar}
+//   node tegoed.mjs kaartje <tegoed.json>          the account's ticket for a buy link (/buy?k=): prints {kaartje} or {fout}
 //   node tegoed.mjs tegoedstand <tegoed.json>      the account's balance (ts2), settling what was taken off here: prints a stand line
 //   node tegoed.mjs af <tegoed.json> <dag>          sends what was taken off here since the last proof: prints a stand line
 //   node tegoed.mjs migreer <tegoed.json>           moves the codes of a v1 file to the account, once: prints a stand line
@@ -430,6 +431,15 @@ export const tegoedAf = async (tegoedTekst, dag, { server = process.env.TOKENSAV
 
   return { ...nietGelukt(r), ...(vers ?? {}) }
 }
+/** The account's ticket for a purchase from the plugin: { kaartje } (one per account, kept by the server), or { fout }. A purchase made
+ * with it (buy link with k) lands on the account by itself, with no code to type. */
+export const koopKaartje = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, m = machine(), a = account(), geheim = geheimNu } = {}) => {
+  const r = await postG(geheim, server, '/koop/kaartje', { account: a, machine: m })
+  if (!r || !r.ok) return { fout: nietGelukt(r).fout }
+  if (typeof r.o.kaartje === 'string' && /^[\w-]{22}$/.test(r.o.kaartje)) return { kaartje: r.o.kaartje }
+
+  return { fout: t('Het kaartje kon niet worden opgehaald.', 'The ticket could not be fetched.') }
+}
 /** Moves the codes of a v1 file (their ta1 proofs) to the account, with what was taken off of them. A stand line with the ids moved
  * and refused, and `af`: what was sent as taken off (the plugin keeps what was taken off after that). */
 export const migreer = async (tegoedTekst, { server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), geheim = geheimNu, map = mapNu } = {}) => {
@@ -725,6 +735,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   else if (opdracht === 'activeer') activeer(a, { tegoedTekst: b ? lees(b) : '' }).then(r => klaar(r.code ? { ...r.code, ...(r.stand ? { stand: r.stand, verrekend: r.verrekend, nieuw: r.nieuw, ...(r.vanN !== undefined ? { vanN: r.vanN } : {}), ...(r.computers !== undefined ? { computers: r.computers } : {}), ...(r.welkom !== undefined ? { welkom: r.welkom } : {}) } : {}) } : null, r.fout))
   // always a JSON line, also when it did not work: the plugin reads why
   else if (opdracht === 'bijladen') bijladen(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
+  // the account's ticket for a buy link (/buy?k=): {kaartje} or {fout}
+  else if (opdracht === 'kaartje') koopKaartje().then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'stand' && (b === 'aan' || b === 'uit')) stand(lees(a), b === 'aan').then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'welkom') welkom({ tegoedTekst: a ? lees(a) : '' }).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
   else if (opdracht === 'tegoedstand') tegoedStand(lees(a), { dag: b, o: leesOverzicht(c) }).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
@@ -732,5 +744,5 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   else if (opdracht === 'uitbetaal') uitbetaal(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}
 `))
   else if (opdracht === 'migreer') migreer(lees(a)).then(r => process.stdout.write(`${JSON.stringify(r)}\n`))
-  else klaar(null, 'Gebruik: node tegoed.mjs check|activeer <code> | alles <tegoed.json> <licentie.json> | bijladen <tegoed.json> | stand <tegoed.json> aan|uit | welkom [<tegoed.json>] | tegoedstand <tegoed.json> | af <tegoed.json> <dag> | migreer <tegoed.json> | uitbetaal <tegoed.json> | machine')
+  else klaar(null, 'Gebruik: node tegoed.mjs check|activeer <code> | alles <tegoed.json> <licentie.json> | bijladen <tegoed.json> | stand <tegoed.json> aan|uit | welkom [<tegoed.json>] | tegoedstand <tegoed.json> | af <tegoed.json> <dag> | migreer <tegoed.json> | uitbetaal <tegoed.json> | kaartje <tegoed.json> | machine')
 }
