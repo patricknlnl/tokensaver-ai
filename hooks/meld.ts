@@ -1,6 +1,8 @@
 // Reports of errors and actions to the tokensaver server, so a problem shows up without waiting for a support ticket.
 // Only counts: one number per day and kind of event, with a short cleaned text of the place or the message. Never a
 // person's name, a path, an address or the content of a chat. Kept in LeanMap/meld.json; sent at most once an hour.
+// One random number per installation, made once, kept in LeanMap/meld-id and sent with each report as `i`; the server
+// keeps only a short hash of it. It is never in meld.json and never derived from an account or other data.
 // `LeanMap/meld-uit` (any content) turns all of it off: meld and stuur then do nothing.
 import type { EngineInterface } from 'claude-code'
 
@@ -8,6 +10,7 @@ const SERVER_MELD = 'https://api.tokensaver.ai/meld'
 const UUR = 3_600_000
 const MAX_SLEUTELS = 500
 const MAX_REGEL = 200
+const PATROON_ID = /^[A-Za-z0-9_-]{16,32}$/
 
 export type Item = { dag: string; t: 'fout' | 'actie'; plek: string; soort: string; regel?: string; n: number }
 type Staat = { laatst?: number; tellers: Record<string, Item> }
@@ -41,6 +44,30 @@ async function leesStaat($: EngineInterface, lm: string): Promise<Staat> {
 
 function schrijf(lm: string, $: EngineInterface, s: Staat) {
   return $.fs.write(pad(lm), JSON.stringify(s)).catch(() => undefined)
+}
+
+/**
+ * The installation number: made once, from 16 random bytes, kept in `${lm}/meld-id`. An existing value is used when it
+ * matches the pattern. Never throws: undefined when it cannot be read, made or kept.
+ */
+export async function installatieNummer($: EngineInterface, lm: string): Promise<string | undefined> {
+  try {
+    const bestaand = (await $.fs.read(`${lm}/meld-id`).catch(() => '')).trim()
+    if (PATROON_ID.test(bestaand)) return bestaand
+
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    const nieuw = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    try {
+      await $.fs.write(`${lm}/meld-id`, nieuw)
+    } catch {
+      return undefined
+    }
+    const terug = (await $.fs.read(`${lm}/meld-id`).catch(() => '')).trim()
+
+    return PATROON_ID.test(terug) ? terug : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -104,8 +131,11 @@ export async function stuur($: EngineInterface, lm: string, kop: Kop, forceer = 
     })
     if (!verstuurd) return
 
+    // the installation number goes along only when there is something to send; without it the items still go
+    const nummer = await installatieNummer($, lm)
+
     // the server (verkoop/server/teller.mjs, leesMeldItems) reads the day as `d` and drops an item without it
-    const body = JSON.stringify({ ...kop, items: verstuurd.map(i => ({ d: i.dag, t: i.t, plek: i.plek, soort: i.soort, ...(i.regel === undefined ? {} : { regel: i.regel }), n: i.n })) })
+    const body = JSON.stringify({ ...kop, ...(nummer === undefined ? {} : { i: nummer }), items: verstuurd.map(i => ({ d: i.dag, t: i.t, plek: i.plek, soort: i.soort, ...(i.regel === undefined ? {} : { regel: i.regel }), n: i.n })) })
     const antwoord = await $.http
       .fetch(SERVER_MELD, { method: 'POST', headers: { 'content-type': 'application/json' }, body, timeoutMs: 10_000 })
       .catch(() => null)

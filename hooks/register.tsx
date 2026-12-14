@@ -156,8 +156,8 @@ const meldMelding = async ($: EngineInterface) => {
   const merk = `${await lmVan($)}/meld-gemeld`
   if (await $.fs.read(merk).then(() => true, () => false)) return
   $.ui.toast(tr(
-    'tokensaver.ai stuurt anonieme foutmeldingen en gebruikstellingen (nooit bestandsinhoud of chattekst) om de plugin te verbeteren. Uitzetten: /tokensaver meld uit',
-    'tokensaver.ai sends anonymous error reports and usage counts (never file contents or chat text) to improve the plugin. Turn off: /tokensaver reports off',
+    'tokensaver.ai stuurt anonieme foutmeldingen en gebruikstellingen met een willekeurig installatienummer (nooit bestandsinhoud, chattekst of account) om de plugin te verbeteren. Uitzetten: /tokensaver meld uit',
+    'tokensaver.ai sends anonymous error reports and usage counts with a random install number (never file contents, chat text or your account) to improve the plugin. Turn off: /tokensaver reports off',
   ))
   await $.fs.write(merk, '1').catch(() => undefined)
 }
