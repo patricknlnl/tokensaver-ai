@@ -13,7 +13,7 @@ import { PRIJSDATUM, dollar, erbij, isGeld, kapOpen, kostErbij, isUur, kosten, l
 import type { Geld, Verbruik } from './geld'
 import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
 import type { Boek, Bron } from './instel'
-import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, standaardPrijs, voegSpaar } from './spaar'
+import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, spaarVanaf, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
 import { BELEID, BETALEN_AAN, FUNCTIES, geldend, licentieTekst, moetBetalen, openNu, planVoor } from './licentie'
 import { AF_WACHT, afrekening, bijladenTekst, echtTegoed, isWelkom, leesBijladenUit, leesBijlaadUit, leesCodeUit, leesEchtUit, leesStandUit, leesTegoed, leesUitbetaalUit, leesWelkomUit, moetAfsturen, moetBijladen, naarV2, pasStandToe, saldo, schrijfAf, voegCode } from './tegoed'
@@ -31,7 +31,7 @@ import type { Laatste, WarmNiet } from './warm'
 import { isAan, zetCache5 } from './cache5'
 import { GRENS, isLezen, isLui, kort, slaOver } from './kort'
 import { type Gezien, HERHAAL_ZIN, isHerhaling } from './herhaal'
-import { UITZETBAAR, boekSchade, isSchade, leegSchade, leegVanzelf, leesVanzelf, moetUit, schadeBeeld, terugTekst, uitTekst, voegSchade, weekGeld, zetUit, zetWeerAan } from './schade'
+import { UITZETBAAR, boekSchade, isSchade, leegSchade, leegVanzelf, leesVanzelf, moetUit, schadeBeeld, terugTekst, toonMelding, uitTekst, voegSchade, weekGeld, zetUit, zetWeerAan, zetWeg } from './schade'
 import type { SchadeBoek, Vanzelf } from './schade'
 import { leesTerugkijk, terugKop, terugRegels, terugVoorbehoud } from './rapport'
 import { modelZin, moetWeek, warmZin, weekZin } from './moment'
@@ -42,13 +42,16 @@ import type { Merk } from './venster'
 import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaat, isOud, laatsteDeel, LOG_DEEL, LOG_MAX_REGELS, logNaam, promptRegel, r6, schoon, soort as logSoort, tokensVan, toolRegel, verzoekRegel, woord } from './logboek'
 import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
-import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, KOP_TOKENS, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
+import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, KOP_TOKENS, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, exacteLijst, cijferLijst, bekendeTaal, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
 import { GEEN_NIVEAU, heeftZin, isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
 import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, KETEN_TOOL, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST, UITSLAG_TOOL, UITSLAGEN, ketenDrempel, ketenZin, ketenTekst, ketenTelling, leesOplossingen, ontdubbel, letterlijk, metKetenZin, stand as ketenStand } from './keten'
-import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst, verslagTekst } from './plak'
+import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst, verslagTekst, webTekst, zoekTekst } from './plak'
 import { meld, stuur, type Kop } from './meld'
 import { perVerzoek } from './perverzoek-meting'
-import { terugkijk } from './terugkijk'
+import { bestanden, regels, terugkijk } from './terugkijk'
+import { AANTAL, ANDER_AANTAL, appAccount, appChatIds, appMappen, bronRegel, chatMappen, isAnderAccount, naamUit, samenRegel, samenVoor, sessieNaam, datum as chatDatum, id8, nieuwsteChats, neemTekst, samenTekst, titelUit, uitlegRegels } from './deel'
+import type { Samenvoeging } from './deel'
+import type { Deelchat } from './deel'
 import type { Zin } from './toernooi'
 
 // One switch for all chats: LeanMap/off holds "1" when the saver is off. The kaart hook reads the same file.
@@ -61,6 +64,117 @@ const stand = atom({ plugin: 'tokensaver-ai', key: 'stand' } as const, LEEG, { s
 
 // Asked for every tool of every chat and subagent: the folder and the on/off switch are remembered, not fetched each time.
 // Fifteen subagents started together asked them thousands of times at once; the plugin fell behind and their tool calls were aborted.
+// A chat being taken over or merged (the prompt text of neemTekst / samenTekst): the .jsonl paths it names, how many the AI has read,
+// and when it is done. Shown above the prompt and in the terminal; cleared 8 s after the turn ends.
+let overname: { paden: string[]; gelezen: number; klaar: boolean; titel: string; t: number } | null = null
+let overnameGezien = new Set<string>()
+let overnameWis: { cancel: () => void } | null = null
+const OVERNAME_TEKST = /Continue here with chat|Ga hier verder met chat|Merge the chats|Voeg de chats/
+const ovNorm = (s: string) => s.replaceAll('\\\\', '/').replaceAll('\\', '/')
+const overnameMeld = ($: EngineInterface) => {
+  const o = overname
+  if (!o) return
+  const n = o.paden.length
+  if (o.klaar) $.ui.status(tr(`tokensaver.ai: chat overnemen — klaar: chat overgenomen`, `tokensaver.ai: taking over chat — done: chat taken over`))
+  else $.ui.status(tr(`tokensaver.ai: chat overnemen — ${o.gelezen} van ${n} gelezen`, `tokensaver.ai: taking over chat — ${o.gelezen} of ${n} read`))
+  $.ui.invalidate('ui.render')
+}
+/** The chat list of the share tab, read from disk into deelLijst. */
+const haalDeelLijst = async ($: EngineInterface) => {
+  const alle: Awaited<ReturnType<typeof bestanden>> = []
+  for (const m of chatMappen((await $.env.get('CLAUDE_CONFIG_DIR')) ?? '', await huisVan($))) await bestanden($, m, alle)
+  // which account each chat is of, from the desktop app's own list: only the chat ids at the start of each file are read
+  const huis = await huisVan($)
+  const huidig = await $.session.id().catch(() => '')
+  const perChat = new Map<string, string>()
+  const accs = new Set<string>() // the account folders the app's list has
+  const appNamen = (await $.fs.list(`${huis}/AppData/Local/Claude-Data`).catch(() => [])).filter(x => x.kind === 'dir').map(x => x.name)
+  for (const root of appMappen(huis, appNamen)) {
+    const map = async (d: string) => (await $.fs.list(d).catch(() => [])) as { name: string; kind: string; size?: number }[]
+    for (const acc of await map(root)) {
+      if (acc.kind !== 'dir') continue
+      for (const org of await map(`${root}/${acc.name}`)) {
+        if (org.kind !== 'dir') continue
+        for (const f of await map(`${root}/${acc.name}/${org.name}`)) {
+          const pad = `${root}/${acc.name}/${org.name}/${f.name}`
+          const naam = appAccount(root, pad)
+          if (!naam) continue
+          accs.add(naam)
+          const begin: string[] = []
+          try {
+            for await (const r of regels($, pad, Math.min(f.size ?? DEEL_APP_KOP, DEEL_APP_KOP))) begin.push(r)
+          } catch {}
+          for (const id of appChatIds(begin.join('\n'))) perChat.set(id, acc.name)
+        }
+      }
+    }
+  }
+  const chats: Deelchat[] = []
+  // the newest chats of the other account are always in the list (up to ANDER_AANTAL), also when this account has the 20 newest of all
+  const vanAnder = (k: { p: string }) => isAnderAccount(perChat, sessieNaam(k.p), huidig) === true
+  const keus = [...nieuwsteChats(alle.filter(vanAnder), huidig, ANDER_AANTAL), ...nieuwsteChats(alle.filter(k => !vanAnder(k)), huidig, AANTAL)]
+  // sixteen files at a time: one after the other took seconds with 200 chats
+  const lees = async (k: (typeof keus)[number]): Promise<Deelchat> => {
+    // only the start of the file: a chat log can be tens of megabytes, the first question stands at its top
+    const kop: string[] = []
+    try {
+      for await (const r of regels($, k.p, Math.min(k.size, DEEL_KOP))) kop.push(r)
+    } catch {}
+    // the name the app shows stands in the tail (written again every turn); without one, the first question
+    const staart: string[] = []
+    try {
+      for await (const r of regels($, k.p, k.size, undefined, Math.max(0, k.size - DEEL_KOP))) staart.push(r)
+    } catch {}
+    const titel = naamUit(staart.join('\n')) || naamUit(kop.join('\n')) || titelUit(kop.join('\n'))
+    return { id8: id8(k.p), datum: chatDatum(k.mtimeMs), titel, mtimeMs: k.mtimeMs, pad: k.p.replaceAll('\\', '/'), isAnder: isAnderAccount(perChat, sessieNaam(k.p), huidig) }
+  }
+  for (let i = 0; i < keus.length; i += 16) chats.push(...(await Promise.all(keus.slice(i, i + 16).map(lees))))
+  deelLijst = { t: Date.now(), chats, accs: [...accs] }
+}
+let deelBezig: Promise<void> | null = null
+/** The list for this draw. Only the first one is waited for; an old one is shown at once and read again in the background, and the
+ *  panel draws again when that is done. */
+const zorgDeelLijst = async ($: EngineInterface) => {
+  if ((!deelLijst || Date.now() - deelLijst.t > DEEL_HOUD_MS) && !deelBezig) {
+    const had = !!deelLijst
+    const bezig: Promise<void> = haalDeelLijst($)
+      .catch(() => undefined)
+      .finally(() => {
+        if (deelBezig === bezig) deelBezig = null
+      })
+    deelBezig = bezig
+    if (had) void bezig.then(() => update($, paneel, q => ({ ...q, tik: q.tik + 1 }))).catch(() => undefined)
+  }
+  if (!deelLijst && deelBezig) await deelBezig
+  return deelLijst ?? { t: 0, chats: [] as Deelchat[], accs: [] as string[] }
+}
+/** A new chat in the Claude desktop app with the request filled in (not sent), through the app's own link claude://code/new. Only where
+ *  the desktop app draws this session; false where it does not, the link is too long for the system, or the opener fails. */
+const LINK_MAX = 1800
+const opent = async ($: EngineInterface, tekst: string): Promise<boolean> => {
+  try {
+    const vlakken = await $.session.surfaces()
+    if (!vlakken.some(v => String(v) === 'desktop')) return false
+    const cwd = await $.session.cwd().catch(() => '')
+    const url = `claude://code/new?q=${encodeURIComponent(tekst)}${cwd ? `&folder=${encodeURIComponent(cwd)}` : ''}`
+    if (url.length > LINK_MAX) return false
+    const sys = (await $.session.machine()).sysname
+    const argv = sys === 'Windows_NT' ? ['rundll32', 'url.dll,FileProtocolHandler', url] : sys === 'Darwin' ? ['open', url] : ['xdg-open', url]
+    const r = await $.process.run(argv, { timeoutMs: 10_000 })
+    return r.exitCode === 0
+  } catch {
+    return false
+  }
+}
+const overnameZet = async ($: EngineInterface, tekst: string) => {
+  const paden = [...new Set([...tekst.matchAll(/[^\s,"]+\.jsonl/g)].map(m => ovNorm(m[0])))]
+  if (!OVERNAME_TEKST.test(tekst) || paden.length === 0) return
+  overnameWis?.cancel()
+  overnameWis = null
+  overnameGezien = new Set()
+  overname = { paden, gelezen: 0, klaar: false, titel: paden.map(p => p.split('/').pop()!.replace('.jsonl', '').slice(0, 8)).join(', '), t: await $.clock.now() }
+  overnameMeld($)
+}
 let mapNu: string | undefined
 let uitNu: boolean | undefined
 const pakketVan = (lokaal: string) => `${lokaal}/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local`
@@ -189,6 +303,51 @@ const accountId = async ($: EngineInterface): Promise<string> => {
   }
 
   return typeof uuid === 'string' && uuid ? kortHash(uuid) : ''
+}
+// The uuid and the email of the account that runs this Claude Code, from its config file (oauthAccount). Local only: nothing is sent.
+const eigenAccount = async ($: EngineInterface): Promise<{ uuid: string; email: string }> => {
+  try {
+    const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || (await huisVan($))
+    const o = (JSON.parse(await $.fs.read(`${cfg}/.claude.json`)) as { oauthAccount?: { accountUuid?: unknown; emailAddress?: unknown } }).oauthAccount
+    return { uuid: typeof o?.accountUuid === 'string' ? o.accountUuid : '', email: typeof o?.emailAddress === 'string' ? o.emailAddress : '' }
+  } catch {
+    return { uuid: '', email: '' }
+  }
+}
+// LeanMap/accounts.json: account uuid -> email, merged at each session start. Local only.
+const accountsPad = async ($: EngineInterface) => `${await map($)}/LeanMap/accounts.json`
+const leesAccounts = async ($: EngineInterface): Promise<Record<string, string>> => {
+  try {
+    const j: unknown = JSON.parse(await $.fs.read(await accountsPad($)))
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+const bewaarAccount = async ($: EngineInterface) => {
+  const { uuid, email } = await eigenAccount($)
+  if (!uuid || !email) return
+  const oud = await leesAccounts($)
+  if (oud[uuid] === email) return
+  await $.fs.write(await accountsPad($), JSON.stringify({ ...oud, [uuid]: email })).catch(() => undefined)
+}
+// LeanMap/samengevoegd.json: every merge or take-over, appended to. null when the file is there but could not be read (then nothing is written over it).
+const samenPad = async ($: EngineInterface) => `${await map($)}/LeanMap/samengevoegd.json`
+const leesSamen = async ($: EngineInterface): Promise<Samenvoeging[] | null> => {
+  try {
+    const j: unknown = JSON.parse(await $.fs.read(await samenPad($)))
+    return Array.isArray(j) ? (j as Samenvoeging[]) : []
+  } catch (e) {
+    // busy: nothing is written over the file; otherwise (not there yet, or not a list) the file starts empty, as the other books do
+    return /EBUSY|EPERM|EACCES|EAGAIN|locked|in use/i.test(String(e)) ? null : []
+  }
+}
+const schrijfSamen = async ($: EngineInterface, s: Omit<Samenvoeging, 't'>) => {
+  const lijst = await leesSamen($)
+  if (!lijst) return
+  const nu = await $.clock.now().catch(() => Date.now())
+  lijst.push({ ...s, t: new Date(nu).toISOString() })
+  await $.fs.write(await samenPad($), JSON.stringify(lijst)).catch(() => undefined)
 }
 let eigenNu: string | undefined
 const eigen = async ($: EngineInterface) => {
@@ -907,6 +1066,14 @@ const leesGrens = async ($: EngineInterface) => {
 const grensTekst = (g: string) => (g ? tr(`Hulpagents draaien hoogstens op ${g}.`, `Subagents run on ${g} at most.`) : tr('Hulpagents draaien op het gevraagde model.', 'Subagents run on the model asked for.'))
 const verlaagd = new Map<string, string>() // subagent -> the model it was asked on
 let hoofdModelNu = '' // the model the main chat's last request ran on
+// Right after a (re)start no request has been answered yet: the model is asked from the session, so images and the
+// cost of a compaction do not wait for the first answer. The first answered request sets the exact name.
+const zorgModel = async ($: EngineInterface) => {
+  if (hoofdModelNu) return
+  const m = (await $.session.model().catch(() => '')).toLowerCase()
+  const f = /fable|opus|sonnet|haiku/.exec(m)?.[0]
+  if (!hoofdModelNu && f) hoofdModelNu = /^claude-[\w-]+$/.test(m) ? m : volNaam(f)
+}
 const zelfLager = new Map<string, string>() // subagent the AI itself asked on a cheaper model -> the main chat's model
 // How hard a subagent may think at most: LeanMap/hulpdenken holds "low", "medium" or nothing (no limit). One file for all chats.
 // Measured on 4 kinds of short tasks (2 Dec 2026): low against high gave 37% fewer output tokens and the same answers; heavy work was not tried.
@@ -1130,6 +1297,11 @@ const laadVanzelf = async ($: EngineInterface) => {
 
   return vanzelf
 }
+// the warning in the pane dismissed: the part stays off, only the line goes
+const meldingWeg = async ($: EngineInterface, onderdeel: string) => {
+  vanzelf = zetWeg(await laadVanzelf($), onderdeel)
+  await $.fs.write(await vanzelfPad($), JSON.stringify(vanzelf))
+}
 const isVanzelfUit = async ($: EngineInterface, onderdeel: string) => !!(await laadVanzelf($).catch(() => vanzelf)).uit[onderdeel]
 const weerAan = async ($: EngineInterface, onderdeel: string) => {
   const v = await laadVanzelf($)
@@ -1196,10 +1368,15 @@ const leesCache5 = async ($: EngineInterface) => {
   }
 }
 // Trial, off unless LeanMap/beeld holds 1 (Fable) or 2 (Fable and Opus): a text file as images (beeld.ts, beeld.py).
+// Optional, off unless LeanMap/beeldmeer holds 1, and only with the paid part 'beeld' on: more as images where a misread is more
+// likely or was not measured (long output and the summary on Opus, a long WebFetch answer by a file; the summary on Fable too).
+let beeldMeerNu = false
+const leesBeeldMeer = async ($: EngineInterface) => (await $.fs.read(`${await map($)}/LeanMap/beeldmeer`).catch(() => '')).trim() === '1'
 const leesBeeldKeuze = async ($: EngineInterface) => beeldKeuze(await $.fs.read(`${await map($)}/LeanMap/beeld`).catch(() => ''))
 const leesBeeld = async ($: EngineInterface) => {
   try {
     beeldKeuzeNu = await leesBeeldKeuze($)
+    beeldMeerNu = await leesBeeldMeer($)
     return beeldKeuzeNu !== '' && (await magHier($, 'beeld'))
   } catch (x) {
     meldVeilig($, 'fout', 'beeld', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
@@ -1347,10 +1524,23 @@ const leesSpaar = async ($: EngineInterface): Promise<SpaarBoek | null> => {
 }
 // The savings books of the other accounts on this computer (bespaard.json and bespaard-<account>.json, without this account's own),
 // for the one table that compares with the per-request look-back, which is over all accounts too. Never for the credit share.
-const leesSpaarAnderen = async ($: EngineInterface): Promise<SpaarBoek[]> => {
+// The names are kept for two minutes: LeanMap can hold tens of thousands of files, and listing it on every draw of the pane made
+// every click take over a second. A new session reads them afresh.
+let anderenNamen: { t: number; m: string; namen: string[] } | null = null
+const ANDEREN_HOUD_MS = 120_000
+// The books themselves are kept too, and refreshed in the background: a click on the pane never waits for the listing of LeanMap,
+// which took 2 to 2.5 s every two minutes (log book k:'paneel', step 'anderen'). The first draw of a session may miss them; the
+// refresh redraws the pane when it is done.
+let anderenBoeken: { m: string; boeken: SpaarBoek[] } | null = null
+let anderenBezig: Promise<void> | null = null
+const haalSpaarAnderen = async ($: EngineInterface): Promise<SpaarBoek[]> => {
   const m = `${await map($)}/LeanMap`
   const zelf = (await spaarPad($)).split('/').pop()
-  const namen = (await $.fs.list(m).catch(() => [])).filter(x => x.kind === 'file' && /^bespaard(-[0-9a-f]{16})?\.json$/.test(x.name) && x.name !== zelf)
+  const nu = await $.clock.now().catch(() => 0)
+  if (!anderenNamen || anderenNamen.m !== m || nu - anderenNamen.t > ANDEREN_HOUD_MS || nu < anderenNamen.t) {
+    anderenNamen = { t: nu, m, namen: (await $.fs.list(m).catch(() => [])).filter(x => x.kind === 'file' && /^bespaard(-a?[0-9a-f]{16})?\.json$/.test(x.name)).map(x => x.name) }
+  }
+  const namen = anderenNamen.namen.filter(n => n !== zelf).map(name => ({ name }))
   const uit: SpaarBoek[] = []
   for (const x of namen) {
     try {
@@ -1360,8 +1550,28 @@ const leesSpaarAnderen = async ($: EngineInterface): Promise<SpaarBoek[]> => {
       // unreadable or busy: left out, the table then holds less, never more
     }
   }
+  anderenBoeken = { m, boeken: uit }
 
   return uit
+}
+const leesSpaarAnderen = async ($: EngineInterface, wacht = false): Promise<SpaarBoek[]> => {
+  const m = `${await map($)}/LeanMap`
+  const nu = await $.clock.now().catch(() => 0)
+  const vers = !!anderenNamen && anderenNamen.m === m && nu - anderenNamen.t <= ANDEREN_HOUD_MS && nu >= anderenNamen.t
+  // the first read of a session (or after the folder changed) is waited on, so the first draw is right; after that only the refresh waits
+  if (wacht || !anderenBoeken || anderenBoeken.m !== m) return anderenBezig ? anderenBezig.then(() => anderenBoeken?.boeken ?? []) : haalSpaarAnderen($)
+  if (!vers && !anderenBezig) {
+    anderenBezig = haalSpaarAnderen($)
+      .then(async () => {
+        await update($, paneel, q => ({ ...q, tik: q.tik + 1 })).catch(() => undefined)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        anderenBezig = null
+      })
+  }
+
+  return anderenBoeken && anderenBoeken.m === m ? anderenBoeken.boeken : []
 }
 const bewaarSpaar = async ($: EngineInterface) => {
   if (!spaarVuil) return
@@ -1561,7 +1771,7 @@ const rekenTerug = async ($: EngineInterface) => {
     terugBezig = false
   }
 }
-// What one request cost before the plugin and since (perverzoek.mjs over the person's own chat logs, at most once a day, in the background).
+// What one request cost before the plugin and since (perverzoek.mjs over the person's own chat logs, at most once an hour, in the background).
 // Information only: never added to the savings and never part of the share taken off the credit.
 const perVerzoekPad = async ($: EngineInterface) => `${await map($)}/LeanMap/perverzoek${await eigen($)}.json`
 const leesPV = async ($: EngineInterface) => leesPerVerzoek(await $.fs.read(await perVerzoekPad($)).catch(() => ''))
@@ -1673,6 +1883,106 @@ const bewaarLimieten = async ($: EngineInterface) => {
 }
 const PANEEL = 'tokensaver-instellingen'
 const LEEGPANEEL: Paneel = { tik: 0, tab: 'overzicht', bezig: false, advies: null, melding: '' }
+// the chats picked on the share tab (ids of the first 8 characters); kept while the process runs, nothing written
+const deelKeuze = new Set<string>()
+// The chat list of the tab, kept between clicks (see the tab), and whether all of it is shown.
+let deelLijst: { t: number; chats: Deelchat[]; accs: string[] } | null = null
+let deelMeer = false
+// the search in the chat list (Share chats): a piece of the name, '' for none; it filters the chats already read (up to ANDER_AANTAL of the other account)
+let deelZoek = ''
+// the take-over of one chat of the other account: its follow-up question (where to continue), then the choice of a chat of this account
+let deelNeem: { chat: Deelchat; stap: 'vraag' | 'samen' } | null = null
+// the tick "Let the chats work together from then on": when on, the request put ready carries a link marker to the other chat
+let deelKoppel = false
+// the marker: the id of the other chat, and its title (optional, at most 80 characters, no ] or newline)
+const KOPPEL_MERK = /\[tokensaver-link:([\w-]{1,40})(?:\|([^\]\r\n]{1,80}))?\]/
+// LeanMap/koppels.json: the linked pairs of chats (a, b), with the file paths and the sizes last seen by each side
+const koppelPad = async ($: EngineInterface) => `${await map($)}/LeanMap/koppels.json`
+const groote = async ($: EngineInterface, pad: string) => (await $.fs.stat(pad).then(s => (s as { size?: number }).size ?? 0, () => -1))
+// the file of a chat, looked up in the chat folders; '' when it is not there
+const chatPad = async ($: EngineInterface, id: string): Promise<string> => {
+  const huis = await huisVan($)
+  const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? ''
+  for (const m of chatMappen(cfg, huis)) {
+    for (const d of (await $.fs.list(m).catch(() => [])) as { name: string; kind: string }[]) {
+      if (d.kind !== 'dir') continue
+      const pad = `${m}/${d.name}/${id}.jsonl`
+      if ((await groote($, pad)) >= 0) return pad
+    }
+  }
+  return ''
+}
+type Koppel = { a: string; b: string; pa: string; pb: string; seenA: number; seenB: number; t?: string }
+// The link of the share tab (deel-koppel). A request with the marker saves the pair; then, at each prompt, a linked chat that grew
+// since last seen adds one line of context. Never fails the prompt.
+const koppelIn = async <E extends { text: string; context?: string[] }>($: EngineInterface, e: E): Promise<E> => {
+  try {
+    const me = (await $.session.id().catch(() => '')).replace(/[^\w-]/g, '').slice(0, 40)
+    if (!me) return e
+    const pad = await koppelPad($)
+    const raw = await $.fs.read(pad).catch(() => '')
+    let pairs: Koppel[] = []
+    try {
+      pairs = ((JSON.parse(raw || '{}') as { pairs?: Koppel[] }).pairs ?? []).slice(-20)
+    } catch {
+      pairs = []
+    }
+    let veranderd = false
+    const merk = KOPPEL_MERK.exec(e.text ?? '')
+    if (merk && merk[1] !== me && !pairs.some(p => (p.a === me && p.b === merk[1]) || (p.a === merk[1] && p.b === me))) {
+      const b = merk[1]!
+      const pa = await chatPad($, me)
+      const pb = await chatPad($, b)
+      pairs.push({ a: me, b, pa, pb, seenA: Math.max(0, await groote($, pb)), seenB: Math.max(0, await groote($, pa)), t: merk[2] })
+      pairs = pairs.slice(-20)
+      veranderd = true
+    }
+    const regels: string[] = []
+    for (const p of pairs) {
+      if (p.a !== me && p.b !== me) continue
+      const ik = p.a === me
+      const partner = ik ? p.b : p.a
+      let partnerPad = ik ? p.pb : p.pa
+      if (!partnerPad) {
+        // a new chat may not have its file yet at the first prompt: look it up again later
+        partnerPad = await chatPad($, partner)
+        if (!partnerPad) continue
+        if (ik) p.pb = partnerPad
+        else p.pa = partnerPad
+        veranderd = true
+      }
+      const nu = await groote($, partnerPad)
+      const gezien = ik ? p.seenA : p.seenB
+      if (nu > gezien) {
+        regels.push(`Linked chat ${partner.slice(0, 8)} (the user's other account) went on since you last saw it: read its new turns with the kaart skill on ${partnerPad} before you continue.`)
+        if (ik) p.seenA = nu
+        else p.seenB = nu
+        veranderd = true
+      }
+    }
+    if (veranderd) await $.fs.write(pad, JSON.stringify({ pairs })).catch(() => undefined)
+    return regels.length ? { ...e, context: [...(e.context ?? []), ...regels] } : e
+  } catch {
+    return e
+  }
+}
+const koppelRegel = (c: Deelchat) => {
+  const titel = (c.titel || c.id8).replace(/[\]\r\n]/g, '').slice(0, 80)
+  return `Link this chat with the other one: [tokensaver-link:${sessieNaam(c.pad)}|${titel}] (file ${c.pad}).`
+}
+// the linked pairs as they are on disk, read once per draw of the chat list (none when unreadable)
+const leesKoppels = async ($: EngineInterface): Promise<Koppel[]> => {
+  try {
+    const j = JSON.parse(await $.fs.read(await koppelPad($))) as { pairs?: Koppel[] }
+    return Array.isArray(j?.pairs) ? j.pairs : []
+  } catch {
+    return []
+  }
+}
+const DEEL_HOUD_MS = 120_000
+const DEEL_KORT = 8
+const DEEL_APP_KOP = 2048
+const DEEL_KOP = 256 * 1024
 const paneel = atom({ plugin: 'tokensaver-ai', key: 'paneel' } as const, LEEGPANEEL, { shape: 'paneel-2' })
 // One pane per id: opening an id that is open already only gives it its title again, and it stays where it stood, also behind another
 // pane or closed by the app's own mark. So a pane that is still open is closed first: the open after it is a new one, seated in front as
@@ -1815,12 +2125,39 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik, log?: { deel: Log
       if (rondeUsd !== 0) boek('beeld', rondeUsd, 0)
       if (vroeg) boek('venster', vroeg.usd, 0)
       spaarVuil = true
+      tekenPaneel($)
     } catch {
       // the day book never stands in the way of the cash book
     }
   }).catch(() => undefined)
 
   return rij
+}
+// an open pane draws itself again only on a click or when asked: after a booking it is asked, at most once per 10 s
+let paneelGetekend = 0
+const tekenPaneel = ($: EngineInterface) => {
+  void $.clock.now().then(nu => {
+    if (nu - paneelGetekend < 10_000 && nu >= paneelGetekend) return
+    paneelGetekend = nu
+    $.ui.invalidate('ui.render')
+  }).catch(() => undefined)
+}
+// The pane does not wait for the check of credit and licence (node, about a second each time the credit file changed): after the
+// first draw it shows the last answer when the new one takes longer than 150 ms, and draws again once the new one differs. Display only.
+const snelWaarde = new Map<string, unknown>()
+const snel = async <T,>($: EngineInterface, naam: string, f: () => Promise<T>): Promise<T> => {
+  const p = f().then(v => {
+    const oud = snelWaarde.get(naam)
+    snelWaarde.set(naam, v)
+    const vorm = (x: unknown) => JSON.stringify(x instanceof Set ? [...(x as Set<unknown>)].sort() : x)
+    if (oud !== undefined && vorm(oud) !== vorm(v)) $.ui.invalidate('ui.render')
+
+    return v
+  })
+  if (!snelWaarde.has(naam)) return p
+  const oud = snelWaarde.get(naam) as T
+
+  return Promise.race([p, $.clock.sleep(150).then(() => oud, () => oud)])
 }
 let totaalMis = 0
 const bewaarKas = ($: EngineInterface) => {
@@ -2044,6 +2381,31 @@ const uitGezien = new Map<string, Gezien>() // chat or subagent -> fingerprints 
 // Every event of reading as images, one line each in LeanMap/beeld.jsonl (numbers only; `node beeld-rapport.mjs` reads it):
 // gelezen (a file given as images), fout (no image could be made), terug (read with Read after all), rem (a change held back), uit (asked while off).
 let beeldRij: Promise<unknown> = Promise.resolve()
+// Beta, off unless LeanMap/samenvatbeeld holds 1: a summary made on a model that reads images is kept as a file. The chat carries its first part and one line to Read the rest, which comes back as images.
+let samenvatN = 0
+const samenvatBeeld = async <T extends { skip?: unknown }>($: EngineInterface, e: { trigger: string; agentId?: string }, r: T): Promise<T> => {
+  try {
+    if (e.trigger === 'precompute' || r.skip !== undefined || e.agentId) return r
+    // Fable, and Opus where the person chose images for Opus too (LeanMap/beeld holds 2); the model is known here (zorgModel)
+    if (!beeldVoorModel(beeldMeerNu ? beeldKeuzeNu : '', hoofdModelNu, false)) return r
+    const m = (await map($)).replaceAll('\\', '/')
+    if ((!beeldMeerNu && (await $.fs.read(`${m}/LeanMap/samenvatbeeld`).catch(() => '')).trim() !== '1') || !beeldAanNu || (await lees($)) || (await isVanzelfUit($, 'beeld'))) return r
+    const oud = r as unknown as { messages?: { role: string; text: string; toolUses: unknown[] }[] }
+    const i = oud.messages?.findIndex(b => b.role === 'user' && typeof b.text === 'string' && b.text.length >= 4000) ?? -1
+    if (!oud.messages || i < 0) return r
+    const samenvatting = oud.messages[i].text
+    const chat = (await chatId($).catch(() => '')).slice(0, 8) || 'chat'
+    samenvatN++
+    const pad = `${m}/LeanMap/geheugen/samenvatting-${chat}-${samenvatN}.txt`
+    await $.fs.write(pad, samenvatting)
+    const nieuw = { role: 'user', toolUses: [] as unknown[], text: `${samenvatting.slice(0, 1500)}\n\n[tokensaver.ai: the rest of this summary is kept in ${pad} . Read that file whole, once, before you continue: it comes back as images.]` }
+    await beeldLog($, { k: 'samenvatbeeld', was: samenvatting.length, nu: nieuw.text.length })
+    return { ...r, messages: oud.messages.map((b, j) => (j === i ? nieuw : b)) }
+  } catch {
+    return r
+  }
+}
+
 const beeldLog = ($: EngineInterface, regel: Record<string, unknown>) => {
   void logRegel($, { k: 'beeld', wat: logSoort(regel.k, 20), ...schoon(regel) })
   beeldRij = beeldRij
@@ -2321,11 +2683,13 @@ const keekTerug = async ($: EngineInterface, naam: string) => {
 }
 
 // MCP tools whose answer is used letter by letter in a next call: never as an image.
+// With 'more as images' on, only tools that act stay text; lists, searches and page reads come as images too (the exact text is kept).
+const MCP_DOET = /tabs_|screenshot|computer|javascript|form_input|navigate|click|create|update|delete|write|publish|edit|send|upload/i
 const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javascript|form_input|navigate|click|list|search|query|status|create|update|delete|write|publish|edit/i
 
   // Long output that was not shortened, as one image of the text (beeld.ts says when). null: give the text as it is.
-  const uitvoerBeeld = async ($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean) => {
-    if (!beeldAanNu || vanzelf.uit.beeld || !magUitvoerBeeld(hoofdModelNu, e.agentId !== undefined, s.length, hulpModel.get(e.agentId ?? '')) || tekenend >= 2) return null
+  const uitvoerBeeld = async ($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean, erbij = 0) => {
+    if (!beeldAanNu || vanzelf.uit.beeld || !magUitvoerBeeld(hoofdModelNu, e.agentId !== undefined, s.length, hulpModel.get(e.agentId ?? ''), beeldMeerNu ? beeldKeuzeNu : '') || tekenend >= 2) return null
     const merk = { ...padMerk(pad), ext: 'uitvoer' }
     const bron = pad.replace(/\.txt$/, '.beeld.txt')
     const tekst = `${UITVOER_KOP(pad)}\n${s}${o.stderr ? `\n[stderr]\n${o.stderr}` : ''}`
@@ -2334,7 +2698,7 @@ const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javasc
     const start = await $.clock.now().catch(() => 0)
     tekenend++
     const r = await $.process
-      .run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), 'dicht', `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
+      .run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), beeldStand(hoofdModelNu, e.agentId !== undefined, hulpModel.get(e.agentId ?? '')), `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
         timeoutMs: 30_000,
       })
       .finally(() => {
@@ -2349,10 +2713,10 @@ const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javasc
     }
     if (!u) return door(r.exitCode === GEEN_GLYPHS ? 'tekens' : 'fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0 || u.paginas.length !== 1) return door('past-niet', { tekens: s.length })
-    if (!loontBeeld({ tekens: s.length, tokens: u.tokens })) return door('geen-winst', { tekens: s.length, tokens: u.tokens })
+    if (!loontBeeld({ tekens: s.length, tokens: u.tokens + erbij / TEKENS_PER_TOKEN })) return door('geen-winst', { tekens: s.length, tokens: u.tokens, erbij })
     const b = (await $.fs.read(u.paginas[0] as string, { as: 'bytes' })) as { base64: string }
     reden('beeld', s.length)
-    await tel($, (s.length / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS) * 2.05, 'beeld-tel', 'beeld-uitvoer')
+    await tel($, (s.length / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS + erbij / TEKENS_PER_TOKEN) * 2.05, 'beeld-tel', 'beeld-uitvoer')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(padSleutel(pad))
     await beeldLog($, {
@@ -2643,7 +3007,8 @@ export const register: Register = on => {
   })
 
   on('session.compact', async ($, e, next) => {
-    const r = await next(e)
+    await zorgModel($).catch(() => undefined)
+    const r = await samenvatBeeld($, e, await next(e))
     const draad = e.agentId ?? ''
     // a summary made ahead of time: its request is paid now; the compaction that uses it reports none
     if (e.trigger === 'precompute') {
@@ -2784,6 +3149,7 @@ export const register: Register = on => {
     beurtBegin.set(e.agentId ?? '', stappen.get(e.agentId ?? '') ?? 0)
     if (e.agentId === undefined) {
       void kijkVersie($).catch(() => undefined)
+      void perVerzoekBij($).catch(() => undefined) // the look-back, at most once an hour (moetPerVerzoek)
       await logInstelling($).catch(() => undefined) // a setting changed between turns is in the log before the requests it applies to
       bezig = true
       warmGedaan = 0
@@ -2913,6 +3279,16 @@ export const register: Register = on => {
   // Every tool call. The first of the tool.call hooks, so the outermost: the log book sees what the others made of the result.
   on('tool.call', async ($, e, next) => {
     const begon = await $.clock.now().catch(() => -1)
+    // a chat being taken over: each of its files the AI names in a call counts once
+    if (overname && !overname.klaar) {
+      const invoer = ovNorm(JSON.stringify(e))
+      for (const p of overname.paden) {
+        if (overnameGezien.has(p) || !invoer.includes(p)) continue
+        overnameGezien.add(p)
+        overname.gelezen = overnameGezien.size
+        overnameMeld($)
+      }
+    }
     const uitkomst = await (async () => {
       // any tool that names a kept output (a read, the map, a search in it): the AI needed something of what was left out
       if (bewaard.size > 0)
@@ -3249,7 +3625,66 @@ export const register: Register = on => {
     const ran = await next(e)
     try {
       const tool = String((e as { tool?: unknown }).tool ?? '')
-      if (!tool.startsWith('mcp__') || tool.startsWith('mcp__tokensaver-ai__') || MCP_LETTERLIJK.test(tool.replace(/^mcp__.*?__/, ''))) return ran
+      // WebSearch, the same way as WebFetch below: the hits (title, link, text) go to a file and the chat gets start, end and a line
+      // to Read it. Only with 'more as images' on; a link read from an image can be wrong, the note says to read it as text.
+      // Grep with its hits as text (mode content), the same way: long hits go to a file, the chat keeps start, end and every file
+      // and line number as exact text. Only with 'more as images' on.
+      if (tool === 'Grep') {
+        const w = ran as { deny?: string; isError?: boolean; result?: { mode?: unknown; content?: unknown } }
+        const t = w.result?.content
+        if (typeof t !== 'string' || w.result?.mode !== 'content' || w.deny !== undefined || w.isError || (e as { agentId?: string }).agentId !== undefined) return ran
+        if (!beeldAanNu || !beeldMeerNu || vanzelf.uit.beeld || !beeldVoorModel(beeldKeuzeNu, hoofdModelNu, false) || (await lees($))) return ran
+        const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
+        const nu = Math.floor(await $.clock.now())
+        const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-tref-${nu}.txt`
+        const kort = zoekTekst(t, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT)
+        if (kort === null || kort.length > t.length * 0.6) return ran
+        await $.fs.write(pad, t)
+        beeldLog($, { k: 'tref', ...padMerk(pad), tekens: t.length, over: kort.length })
+
+        return { ...ran, result: { ...w.result, content: kort } } as never
+      }
+      if (tool === 'WebSearch') {
+        const w = ran as { deny?: string; isError?: boolean; result?: { results?: unknown } }
+        const lijst = w.result?.results
+        if (!Array.isArray(lijst) || w.deny !== undefined || w.isError || (e as { agentId?: string }).agentId !== undefined) return ran
+        if (!beeldAanNu || !beeldMeerNu || vanzelf.uit.beeld || !beeldVoorModel(beeldKeuzeNu, hoofdModelNu, false) || (await lees($))) return ran
+        const t = lijst
+          .map(x => {
+            if (typeof x === 'string') return x
+            const c = (x as { content?: unknown }).content
+            return Array.isArray(c) ? c.map(h => { const o = h as { title?: unknown; url?: unknown; snippet?: unknown }; return `${String(o.title ?? '')}\n${String(o.url ?? '')}${typeof o.snippet === 'string' ? `\n${o.snippet}` : ''}\n` }).join('\n') : ''
+          })
+          .join('\n')
+        const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
+        const nu = Math.floor(await $.clock.now())
+        const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-zoek-${nu}.txt`
+        const kort = webTekst(t, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT, 'WebSearch', exacteLijst(t, true))
+        if (kort === null || kort.length > t.length * 0.6) return ran
+        await $.fs.write(pad, t)
+        beeldLog($, { k: 'zoek', ...padMerk(pad), tekens: t.length, over: kort.length })
+
+        return { ...ran, result: { ...w.result, results: [kort] } } as never
+      }
+      // WebFetch is built in, so no image fits in its result: a long answer goes to a file in LeanMap/plak and the chat gets its
+      // start, its end and a line to Read the file, which comes back as images (counted there, with the extra round). Main chat only.
+      if (tool === 'WebFetch') {
+        const w = ran as { deny?: string; isError?: boolean; result?: { result?: unknown } }
+        const t = w.result?.result
+        const a = (e as { agentId?: string }).agentId
+        if (typeof t !== 'string' || w.deny !== undefined || w.isError || a !== undefined) return ran
+        if (!beeldAanNu || !beeldMeerNu || vanzelf.uit.beeld || !beeldVoorModel(beeldKeuzeNu, hoofdModelNu, false) || (await lees($))) return ran
+        const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
+        const nu = Math.floor(await $.clock.now())
+        const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-web-${nu}.txt`
+        const kort = webTekst(t, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT, 'WebFetch', exacteLijst(t, true))
+        if (kort === null || kort.length > t.length * 0.6) return ran
+        await $.fs.write(pad, t)
+        beeldLog($, { k: 'web', ...padMerk(pad), tekens: t.length, over: kort.length })
+
+        return { ...ran, result: { ...w.result, result: kort } } as never
+      }
+      if (!tool.startsWith('mcp__') || tool.startsWith('mcp__tokensaver-ai__') || (beeldMeerNu ? MCP_DOET : MCP_LETTERLIJK).test(tool.replace(/^mcp__.*?__/, ''))) return ran
       const r = ran as { deny?: string; isError?: boolean; text?: unknown; content?: unknown; context?: readonly string[] }
       const s = typeof r.text === 'string' ? r.text : ''
       if (r.deny !== undefined || r.isError || r.content !== undefined || s.length < 1500 || /data:image\/|\[image\]/i.test(s.slice(0, 2000)) || (await lees($))) return ran
@@ -3257,7 +3692,9 @@ export const register: Register = on => {
       const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40)
       if (!naam) return ran
       const pad = `${(await map($)).replaceAll('\\', '/')}/LeanMap/uit/${naam}.txt`
-      const beeld = await uitvoerBeeld($, { agentId: i.agentId, tool_use_id: naam }, { stdout: s, stderr: '' }, s, pad, true).catch(() => null)
+      // with 'more as images' the links, ids and element refs come along as exact text: those are what a next call uses letter by letter
+      const lijst = beeldMeerNu ? exacteLijst(s) : ''
+      const beeld = await uitvoerBeeld($, { agentId: i.agentId, tool_use_id: naam }, { stdout: s, stderr: '' }, s, pad, true, lijst.length).catch(() => null)
       if (!beeld) return ran
       void logRegel($, { k: 'mcpbeeld', d: draadNaam(i.agentId), tool: logSoort(tool.replace(/^mcp__/, ''), 60), tekens: s.length })
 
@@ -3266,6 +3703,7 @@ export const register: Register = on => {
         content: [
           { type: 'text', text: `[tokensaver.ai: the answer of this tool is the image below; a character may be misread. The exact text: Read ${pad} with offset and limit.]` },
           { type: 'image', source: { type: 'base64', media_type: 'image/png', data: beeld.stdout.replace(/^data:image\/png;base64,/, '') } },
+          ...(lijst ? [{ type: 'text', text: `[tokensaver.ai: every link, id, element ref and long number of this answer, exact, as text (line: values). Take these from here, never from the image.]\n${lijst}` }] : []),
         ],
       } as never
     } catch {
@@ -3297,6 +3735,8 @@ export const register: Register = on => {
     if (typeof tekst !== 'string') return door()
     const totaal = tekst.split('\n').length
     if (tekst.length < MIN_TEKENS) return door('klein', { regels: totaal, tekens: tekst.length })
+    // a misread word shows in a language the model knows well and not in another one: that text stays text
+    if (!GEHEUGEN.test(pad) && !bekendeTaal(tekst, pad)) return door('taal', { regels: totaal, tekens: tekst.length })
     if (tekenend >= 2) return door('druk', { regels: totaal })
     const isHulp = i.agentId !== undefined
     const stand = beeldStand(hoofdModelNu, isHulp, hulpModel.get(i.agentId ?? ''))
@@ -3312,15 +3752,19 @@ export const register: Register = on => {
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
     if (!u) return door(r.exitCode === GEEN_GLYPHS ? 'tekens' : 'fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0) return door('past-niet', { regels: totaal, stand, ms })
-    if (!loontBeeld(u)) return door('geen-winst', { regels: u.regels, tekens: u.tekens, tokens: u.tokens, stand, ms })
-    const kop = DWING_KOP(beeldKop(pad, 1, u))
+    // numbers and codes are what a misread breaks unseen (17 December 2026: Verdana 8 gave 3 of 69 exact answers wrong, all digits),
+    // so they come along as text, per line; what that costs counts in whether the images pay and in the saving
+    const lijst = GEHEUGEN.test(pad) ? '' : cijferLijst(tekst)
+    const erbij = lijst.length / TEKENS_PER_TOKEN
+    if (!loontBeeld({ tekens: u.tekens, tokens: u.tokens + erbij })) return door('geen-winst', { regels: u.regels, tekens: u.tekens, tokens: u.tokens, erbij: Math.ceil(erbij), stand, ms })
+    const kop = DWING_KOP(beeldKop(pad, 1, u)) + (lijst ? `\nEverything in this file that has a digit in it, exactly, as <line>: <values>, with the words around it where a line has more than one (… marks words left out). The image shows the number of these lines in blue at the end of a row, where the row has room. Take numbers from here, never from the image. A name without a digit is not in this list: read it from the image.\n${lijst}` : '')
     const beelden: { type: string; [veld: string]: unknown }[] = []
     for (const p of u.paginas) {
       const b = (await $.fs.read(p, { as: 'bytes' })) as { base64: string }
       beelden.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.base64 } })
     }
     reden('beeld', u.tekens)
-    await telBeeld($, k, (u.tekens / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS) * 2.05, 'beeld-lees')
+    await telBeeld($, k, (u.tekens / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS + erbij) * 2.05, 'beeld-lees')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(k)
     await beeldLog($, {
@@ -3334,6 +3778,7 @@ export const register: Register = on => {
       regels: u.regels,
       tekens: u.tekens,
       tokens: u.tokens,
+      erbij: Math.ceil(erbij),
       tekst: Math.ceil(u.tekens / TEKENS_PER_TOKEN),
       paginas: u.paginas.length,
       kolommen: u.kolommen,
@@ -3532,6 +3977,15 @@ export const register: Register = on => {
       meldVeilig($, 'fout', 'classic.SessionStart', next.error.kind, next.error.message ?? '')
       return next(e)
     })
+    // a prompt with the link marker names the new chat the same as the other one, with a collaboration mark
+    on('classic.UserPromptSubmit', async ($, e, next) => {
+      const ran = await next(e)
+      const merk = KOPPEL_MERK.exec(e.prompt ?? '')
+      return merk?.[2] ? { ...ran, sessionTitle: '⇄ ' + merk[2] } : ran
+    }).catch(async ($, e, next) => {
+      meldVeilig($, 'fout', 'classic.UserPromptSubmit', next.error.kind, next.error.message ?? '')
+      return next(e)
+    })
     on('classic.SubagentStart', async ($, e, next) => {
       const ran = await next(e)
       const h = await kaartHook($, { ...e })
@@ -3587,11 +4041,18 @@ export const register: Register = on => {
   }
 
   on('session.start', async ($, e, next) => {
+    anderenNamen = null
+    anderenBoeken = null
+    deelLijst = null
+    deelBezig = null
+    // read the other accounts' books now, in the background, so the first click on the pane does not wait for the listing of LeanMap
+    if (!anderenBezig) anderenBezig = haalSpaarAnderen($).then(() => undefined, () => undefined).finally(() => { anderenBezig = null })
     meldSurface = String(e.surface ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 20)
     await leesTaal($).catch(() => undefined)
     void meldMelding($).catch(() => undefined) // the language is known now
     meldVeilig($, 'actie', 'sessie', 'start')
     await openHier($).catch(() => undefined) // LeanMap/open.json first: kaart-hook.mjs reads it at the start of the session
+    void bewaarAccount($).catch(() => undefined) // which email belongs to which account, for the share tab
     await voegOudeMapSamen($).catch(() => undefined)
     await $.command.register({
       name: 'tokensaver',
@@ -3603,6 +4064,7 @@ export const register: Register = on => {
       immediate: true,
     })
     beeldAanNu = await leesBeeld($)
+    await zorgModel($).catch(() => undefined)
     pythonVinden = null
     const beeldTool = beeldAanNu && !(await isVanzelfUit($, 'beeld')) && (await pythonMetPIL($)) !== null
     if (beeldTool) await $.tool.register({ name: BEELD_NAAM, description: BEELD_TEKST, inputSchema: BEELD_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
@@ -3796,10 +4258,14 @@ export const register: Register = on => {
 
   // After a switch the model hears it once, with the next message.
   on('prompt.submit', async ($, e0, next) => {
+    // a takeover or merge prompt: the chat's files are listed above the prompt until the AI has read them and the turn ends
+    await overnameZet($, typeof e0.text === 'string' ? e0.text : '').catch(() => undefined)
+    e0 = await koppelIn($, e0)
     await leesTaal($).catch(() => undefined)
     const nu = await leesVers($)
 
     beeldAanNu = await leesBeeld($)
+    await zorgModel($).catch(() => undefined)
     const e = nu ? e0 : await plak($, e0).catch(() => e0)
     if (nu === (await read($, gezegd)) || e.command) return next(e)
     await update($, gezegd, () => nu)
@@ -3836,6 +4302,17 @@ export const register: Register = on => {
         const hoofd = ketenSom.get('') ?? { n: 0, uit: 0, usd: 0 }
         ketenBeurt = ketenBeurtLeeg()
         ketenSom.delete('')
+        if (overname && !overname.klaar) {
+          // the turn of the main chat is over: the bar shows done, then the line goes
+          overname.klaar = true
+          overnameMeld($)
+          overnameWis = $.clock.after(8000, () => {
+            overname = null
+            overnameWis = null
+            $.ui.status('')
+            $.ui.invalidate('ui.render')
+          })
+        }
         if (b.hulp > 0 || b.gelezen > 0 || b.leesFout > 0)
           void ketenLog($, { k: 'beurt', ms: Math.round(e.durationMs ?? 0), reden: logSoort(e.reason, 30), hoofdVerzoeken: hoofd.n, hoofdUit: hoofd.uit, hoofdUsd: r6(hoofd.usd), hulp: b.hulp, hulpVerzoeken: b.hulpVerzoeken, hulpUit: b.hulpUit, hulpUsd: r6(b.hulpUsd), hulpMs: b.hulpMs, hulpFout: b.hulpFout, gelezen: b.gelezen, leesFout: b.leesFout })
       }
@@ -3874,11 +4351,25 @@ export const register: Register = on => {
     if (e.props.hasSurvey) return next(e)
     const isUit = await read($, uit)
     const x = await read($, stand)
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Button, Progress, Text } = $.ui.resolve(e)
+    const o = overname
+    const voortgang = o ? (
+      <Box flexDirection="column">
+        <Text bold>{`${tr('Chat wordt overgenomen', 'Taking over chat')} ${o.titel}`}</Text>
+        <Progress
+          label={tr('Chat overnemen', 'Taking over chat')}
+          value={o.gelezen + (o.klaar ? 1 : 0)}
+          max={o.paden.length + 1}
+          valueText={tr(`${o.gelezen + (o.klaar ? 1 : 0)} van ${o.paden.length + 1}`, `${o.gelezen + (o.klaar ? 1 : 0)} of ${o.paden.length + 1}`)}
+        />
+      </Box>
+    ) : null
 
     return (
       // In a narrow terminal the row was squeezed: the name broke into three lines and the texts ran through each other. Now the
       // name stays whole and what does not fit goes to the next line.
+      <Box flexDirection="column">
+      {voortgang}
       <Box gap={1} alignItems="center" flexWrap="wrap">
         <Box gap={1} flexShrink={0}>
           <Text color={isUit ? 'inactive' : 'success'}>●</Text>
@@ -3900,13 +4391,14 @@ export const register: Register = on => {
         />
         <Button key="instellingen" plain dimColor label={tr('Instellingen', 'Settings')} onPress={async () => void ((await openPaneel($).catch(() => null))?.isPlaced || $.ui.toast(geenPaneel()))} />
       </Box>
+      </Box>
     )
   })
 
   // The settings page: three tabs, so each screen answers one question. Overzicht: what did it save and how is it set.
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   on('ui.render', { component: 'Pane', requestId: PANEEL }, async ($, e) => {
-    const { Box, Button, Text, Link, Input } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown; Input?: (p: { key: string; label?: string; placeholder?: string; submitLabel?: string; onSubmit: (value: string) => void }) => unknown }
+    const { Box, Button, Text, Link, Input } = $.ui.resolve(e) as ReturnType<typeof $.ui.resolve> & { Link?: (p: { href: string; label?: string }) => unknown; Input?: (p: { key: string; label?: string; placeholder?: string; submitLabel?: string; value?: string; onSubmit: (value: string) => void }) => unknown }
     const nodeOntbreekt = await read($, nodeAtoom)
     /** The buy page as a link the surface itself opens (Claude Code 2.1.345 refuses $.ui.browse, so a Button cannot open it). Without
      * a Link the old button stays, which copies the address. */
@@ -3922,23 +4414,33 @@ export const register: Register = on => {
     if (!koopTicket) void haalKaartje($) // not waited on in the render: the next render has it
     if (!paneelVerversen) paneelTikken($)
     const meter = await paneelMeter($)
-    const taalNu = await leesTaal($).catch(() => taal())
-    const isTaalGekozen = leesKeuze(await $.fs.read(await taalPad($)).catch(() => '')) !== null
-    const p = await read($, paneel)
-    const isUit = await lees($)
-    const isKaartUit = await leesKaartUit($)
-    const isBesteedUit = await leesBesteedUit($)
-    const warmMax = await leesWarm($)
-    const isEenControle = await leesEenControle($)
-    const isToernooi = (await leesToernooi($)) && (await magHier($, 'toernooi'))
-    const beeldNu = await leesBeeldKeuze($)
-    const ketenNu = ketenDrempel(await $.fs.read(`${await map($)}/LeanMap/keten`).catch(() => ''))
-    const tekstenNu = await tekstenHier($).catch(() => null)
+    // all at once: one after the other these small reads took 100 to 400 ms on every click
+    const [taalNu, taalRuw, p, isUit, isKaartUit, isBesteedUit, warmMax, isEenControle, toernooiAan, magToernooi, beeldNu, ketenRuw, tekstenNu, magBeeld, grensNu, denkNu] = await Promise.all([
+      leesTaal($).catch(() => taal()),
+      taalPad($).then(pad => $.fs.read(pad)).catch(() => ''),
+      read($, paneel),
+      lees($),
+      leesKaartUit($),
+      leesBesteedUit($),
+      leesWarm($),
+      leesEenControle($),
+      leesToernooi($),
+      magHier($, 'toernooi'),
+      leesBeeldKeuze($),
+      map($).then(m => $.fs.read(`${m}/LeanMap/keten`)).catch(() => ''),
+      tekstenHier($).catch(() => null),
+      magHier($, 'beeld'),
+      leesGrens($),
+      leesDenk($),
+    ])
+    const meerNu = await leesBeeldMeer($)
+    const isTaalGekozen = leesKeuze(taalRuw) !== null
+    const isToernooi = toernooiAan && magToernooi
+    const ketenNu = ketenDrempel(ketenRuw)
     const wachtKeten = !!ketenNu && !ketenZin(ketenNu, tekstenNu)
     const wachtToernooi = isToernooi && typeof tekstenNu?.toernooi !== 'string'
-    const magBeeld = await magHier($, 'beeld')
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
-    const nu = { hulpmodel: (await leesGrens($)) as '' | 'opus' | 'sonnet', hulpdenken: (await leesDenk($)) as '' | 'medium' | 'low' }
+    const nu = { hulpmodel: grensNu as '' | 'opus' | 'sonnet', hulpdenken: denkNu as '' | 'medium' | 'low' }
     await meter.stap('schakelaars')
     const boekNu = voegSamen(await leesBoek($), teller)
     const x = beeld(boekNu, await vandaag($))
@@ -3946,10 +4448,12 @@ export const register: Register = on => {
     const sb = spaarBeeld(sbBoek, await vandaag($))
     await meter.stap('boek')
     // all accounts on this computer together: only for the table beside the per-request look-back, which is over all accounts too
-    const sbAlle = spaarBeeld((await leesSpaarAnderen($).catch(() => [])).reduce(voegSpaar, sbBoek), await vandaag($))
+    const sbAlleBoek = (await leesSpaarAnderen($).catch(() => [])).reduce(voegSpaar, sbBoek)
+    await meter.stap('anderen')
     const abo = await leesAbo($)
     const bron = await leesBron($)
-    const lic = await licentie($)
+    const lic = await snel($, 'licentie', () => licentie($))
+    await meter.stap('licentie')
     const dagNu = await vandaag($)
     const spaarAlles = voegSpaar(await toonSpaar($), spaar)
     const sch = schadeBeeld(voegSchade(await leesSchade($), schade), dagNu)
@@ -3961,6 +4465,8 @@ export const register: Register = on => {
     const pvTekst = perVerzoekTekst(pvRuw)
     const pv = perVerzoekDelen(pvRuw)
     const pvVerschil = perVerzoekVerschil(pvRuw)
+    // the same days as the look-back: a count that starts earlier would be set beside a difference it is not a part of
+    const sbAlle = spaarBeeld(spaarVanaf(sbAlleBoek, pvRuw?.sinds ?? ''), dagNu)
     // the 100% of the savings card: what the requests since the start would have cost at the price per request before the plugin
     const pvBetaald = pvRuw?.na.usd ?? 0
     const pvZonder = pvBetaald + pvVerschil
@@ -3997,7 +4503,7 @@ export const register: Register = on => {
     const nieuweVersie = versieTekst(dezeVersie, leesStand(await $.fs.read(await versiePad($)).catch(() => '')).nieuwste)
     const usd = (n: number) => dollar(n)
     await meter.stap('versie')
-    const tegoedHier = await leesTegoedHier($)
+    const tegoedHier = await snel($, 'tegoed', () => leesTegoedHier($))
     await meter.stap('tegoed')
     const tegoedNu = saldo(tegoedHier)
     const welkomNu = tegoedNu > 0 ? tegoedHier.codes.find(isWelkom) : undefined
@@ -4011,7 +4517,7 @@ export const register: Register = on => {
             : tr(`tegoed $${tegoedNu.toFixed(2).replace('.', ',')}${welkomNu ? ' (welkomsttegoed)' : ''}`, `credit $${tegoedNu.toFixed(2)}${welkomNu ? ' (welcome credit)' : ''}`)
         : ''
     // the technique shut for want of credit, or nearly so: at the top of the overview, with the button to buy
-    const openNuHier = await openHier($).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
+    const openNuHier = await snel($, 'open', () => openHier($)).catch(() => new Set<string>(FUNCTIES.map(([f]) => f)))
     await meter.stap('open')
     await meter.log(p.tab).catch(() => undefined)
     const isDicht = BETALEN_AAN && lic.betaald.some(f => !openNuHier.has(f))
@@ -4079,12 +4585,18 @@ export const register: Register = on => {
     // each row says which of the three it is, in words that need no explanation
     // beside the look-back the rows are of all accounts together, as the look-back is: one measure in one table
     const tb = pv && pvVerschil > 0 ? sbAlle : sb
-    const vensterRij = Math.max(0, vensterTerug - (tb.totaal.onderdeel.venster ?? 0))
-    const aantoonbaar = som(tb.totaal.eigen) + som(tb.totaal.instelling) + vensterRij
+    // compacting earlier is its own row: it is calculated (what the same requests would have cost with a larger context), not counted
+    const vensterLive = tb.totaal.onderdeel.venster ?? 0
+    const vensterRij = Math.max(vensterTerug, vensterLive)
+    const eigenRij = som(tb.totaal.eigen) - vensterLive
+    const aantoonbaar = eigenRij + som(tb.totaal.instelling) + vensterRij
     const rest = pv ? pvVerschil - aantoonbaar : 0
+    // the parts are counted per action, the difference is an average per request: they can add up to more than the difference,
+    // and then a share of the 100% beside them would say that a part is larger than the whole
+    const isMeerDanVerschil = !!pv && pvVerschil > 0 && rest <= -0.005
     const spaarRijen: [string, string, number, string][] = [
-      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), som(tb.totaal.eigen), tr('live geteld', 'counted live')],
-      ...(vensterRij >= 0.005 ? [['b-venster', tr('Door eerder samenvatten', 'By compacting earlier'), vensterRij, tr('achteraf berekend', 'calculated afterwards')] as [string, string, number, string]] : []),
+      ['b-eigen', tr('Door tokensaver-techniek', "By tokensaver's technique"), eigenRij, tr('live geteld', 'counted live')],
+      ...(vensterRij >= 0.005 ? [['b-venster', tr('Door eerder samenvatten', 'By compacting earlier'), vensterRij, tr('berekend', 'calculated')] as [string, string, number, string]] : []),
       ...(rest >= 0.005 ? [['b-rest', tr('Rest van het verschil', 'Rest of the difference'), rest, tr('niet geteld', 'not counted')] as [string, string, number, string]] : []),
     ]
     const WAAR_NAAM: Record<'nieuw' | 'uit' | 'lees', [string, string]> = {
@@ -4107,7 +4619,7 @@ export const register: Register = on => {
           `${beeldTel.n} keer, ${tokens(beeldTel.inG)} beeldtokens i.p.v. ${tokens(beeldTel.inZ)} als tekst (berekend)${b && b.n > 0 ? `; ${b.terug} van ${b.n} keer daarna toch als tekst gelezen` : ''}`,
           `${beeldTel.n} times, ${tokens(beeldTel.inG)} image tokens instead of ${tokens(beeldTel.inZ)} as text (calculated)${b && b.n > 0 ? `; ${b.terug} of ${b.n} times read as text after all` : ''}`,
         )
-      if (k === 'venster' && vensterTerug >= 0.005) return tr(`live geteld; achteraf berekend ${usd(vensterTerug)} sinds ${datum(sb.sinds)}`, `counted live; calculated afterwards ${usd(vensterTerug)} since ${datum(sb.sinds)}`)
+      if (k === 'venster' && vensterTerug >= 0.005) return tr(`live berekend; achteraf berekend ${usd(vensterTerug)} sinds ${datum(sb.sinds)}`, `calculated live; calculated afterwards ${usd(vensterTerug)} since ${datum(sb.sinds)}`)
 
       return ''
     }
@@ -4171,6 +4683,7 @@ export const register: Register = on => {
       ['overzicht', tr('Overzicht', 'Overview')],
       ['instellingen', tr('Instellingen', 'Settings')],
       ['verbruik', tr('Verbruik en prijzen', 'Usage and prices')],
+      ['delen', tr('Chats delen', 'Share chats')],
     ] as const
     const kop = (
       <Box flexDirection="column">
@@ -4207,7 +4720,18 @@ export const register: Register = on => {
         )}
         <Box marginTop={1} columnGap={1} flexWrap="wrap">
           {TABS.map(([t, l]) => (
-            <Button key={`tab-${t}`} {...optie(p.tab === t, l)} onPress={async () => void (await update($, paneel, q => ({ ...q, tab: t })))} />
+            <Button key={`tab-${t}`} {...optie(p.tab === t, l)} onPress={async () => {
+              if (t === 'delen') {
+                // the old list stays on screen and is read again in the background
+                if (deelLijst) deelLijst = { ...deelLijst, t: 0 }
+                deelMeer = false
+                deelZoek = ''
+                deelKeuze.clear()
+                deelNeem = null
+                deelKoppel = false
+              }
+              await update($, paneel, q => ({ ...q, tab: t }))
+            }} />
           ))}
         </Box>
       </Box>
@@ -4466,11 +4990,16 @@ export const register: Register = on => {
                 <Button key="beeld-fable" {...optie(beeldNu === '1', tr('alleen Fable', 'Fable only'))} onPress={() => schrijf('beeld', '1')} />
                 <Button key="beeld-opus" {...optie(beeldNu === '2', tr('Fable en Opus', 'Fable and Opus'))} onPress={() => schrijf('beeld', '2')} />
               </Box>
+              <Box>
+                <Text dimColor>{tr('Meer als afbeelding: ', 'More as images: ')}</Text>
+                <Button key="meer-uit" {...optie(!meerNu, tr('uit', 'off'))} onPress={() => schrijf('beeldmeer', '0')} />
+                <Button key="meer-aan" {...optie(meerNu, tr('aan', 'on'))} onPress={() => schrijf('beeldmeer', '1')} />
+              </Box>
             </Box>,
             <Text dimColor>
               {tr(
-                "Proef. Claude krijgt een lang tekstbestand als afbeelding, wat minder tokens kost; om iets letterlijk over te nemen leest het de regels daarna als tekst. Gemeten op Fable; op Opus niet gemeten. Lange uitvoer van opdrachten en de bewaarde chat na het samenvatten blijven alleen op Fable. Geldt vanaf de volgende opdracht; de tool zelf komt in nieuwe chats. Kan kwaliteit kosten: in een afbeelding kan een teken verkeerd gelezen worden. Dat beperken we: een wijziging in zo'n bestand gaat pas door nadat Claude de regels als tekst heeft gelezen, en om iets letterlijk over te nemen krijgt het de opdracht dat eerst te doen; een bestand komt alleen als afbeelding als dat duidelijk minder tokens kost; en leest Claude daarna te vaak toch de tekst, dan gaat het onderdeel vanzelf uit.",
-                'Trial. Claude gets a long text file as an image, which costs fewer tokens; to copy something exactly it then reads those lines as text. Measured on Fable; not measured on Opus. Long command output and the kept chat after a summary stay on Fable only. Applies from the next command; the tool itself comes in new chats. It can cost quality: in an image a character can be misread. We limit that: a change to such a file only goes through after Claude has read the lines as text, and to copy something exactly it is told to do that first; a file only comes as an image when that clearly costs fewer tokens; and if Claude then reads the text too often after all, the part switches itself off.',
+                "Proef. Claude krijgt een lang tekstbestand als afbeelding, wat minder tokens kost; om iets letterlijk over te nemen leest het de regels daarna als tekst. Gemeten op Fable; op Opus niet gemeten. Lange uitvoer van opdrachten en de bewaarde chat na het samenvatten blijven alleen op Fable. Meer als afbeelding (staat uit tot je het aanzet, werkt alleen als dit onderdeel aan staat): ook de samenvatting van de chat, een lang antwoord van WebFetch of WebSearch, lange zoekresultaten (Grep), lijsten, zoekresultaten en paginastructuur van koppelingen (MCP) en, bij Fable en Opus, lange uitvoer op Opus komen als afbeelding; dat is niet gemeten en de kans op een verkeerd gelezen teken is groter. Geldt vanaf de volgende opdracht; de tool zelf komt in nieuwe chats. Kan kwaliteit kosten: in een afbeelding kan een teken verkeerd gelezen worden. Dat beperken we: een wijziging in zo'n bestand gaat pas door nadat Claude de regels als tekst heeft gelezen, en om iets letterlijk over te nemen krijgt het de opdracht dat eerst te doen; een bestand komt alleen als afbeelding als dat duidelijk minder tokens kost; en leest Claude daarna te vaak toch de tekst, dan gaat het onderdeel vanzelf uit.",
+                'Trial. Claude gets a long text file as an image, which costs fewer tokens; to copy something exactly it then reads those lines as text. Measured on Fable; not measured on Opus. Long command output and the kept chat after a summary stay on Fable only. More as images (off until you turn it on, works only while this part is on): the summary of the chat, a long WebFetch or WebSearch answer, long search hits (Grep), lists, search results and page structure from connectors (MCP) and, with Fable and Opus, long output on Opus come as images too; that was not measured and a misread character is more likely. Applies from the next command; the tool itself comes in new chats. It can cost quality: in an image a character can be misread. We limit that: a change to such a file only goes through after Claude has read the lines as text, and to copy something exactly it is told to do that first; a file only comes as an image when that clearly costs fewer tokens; and if Claude then reads the text too often after all, the part switches itself off.',
               )}
             </Text>,
             'beeld',
@@ -4632,6 +5161,277 @@ export const register: Register = on => {
         </Box>
       )
 
+    if (p.tab === 'delen') {
+      // the other accounts' books, and at least two once a second account has left its mark here (it may have no book yet)
+      const aantal = Math.max(1 + (await leesSpaarAnderen($).catch(() => [])).length, (await isMeerAccounts($).catch(() => false)) ? 2 : 1)
+      const abo = await leesAbo($)
+      // Walking every chat folder takes seconds on a full disk, and the panel draws again on every click: the list is kept
+      // until this tab is opened again, or for two minutes.
+      const dl = await zorgDeelLijst($)
+      const lijst = dl.chats
+      // the accounts: this one by its email, the others by the folder the app keeps their chats in (email from accounts.json, when known)
+      const eigenAcc = await eigenAccount($)
+      const accEmails = await leesAccounts($)
+      const anderAccs = dl.accs.filter(a => a !== eigenAcc.uuid)
+      // the merge marks, read per draw (a small file); null when it could not be read: then no marks are drawn
+      const samen = (await leesSamen($)) ?? []
+      // the chats that work together (LeanMap/koppels.json), read per draw: id8 -> the partner's title, or its id8
+      const koppelVan = new Map<string, string>()
+      for (const p of await leesKoppels($)) {
+        if (typeof p?.a !== 'string' || typeof p?.b !== 'string') continue
+        koppelVan.set(p.a.slice(0, 8), p.t || p.b.slice(0, 8))
+        koppelVan.set(p.b.slice(0, 8), p.a.slice(0, 8))
+      }
+      const zoek = deelZoek.trim().toLowerCase()
+      const past = (c: Deelchat) => !zoek || `${c.titel} ${c.id8}`.toLowerCase().includes(zoek)
+      const anderen = lijst.filter(c => c.isAnder === true && past(c))
+      const overig = lijst.filter(c => c.isAnder !== true && past(c))
+      // while searching every hit shows; otherwise the first DEEL_KORT until Show all
+      const kort = (l: Deelchat[]) => (deelMeer || zoek ? l : l.slice(0, DEEL_KORT))
+      // a chat that took part in a merge gets a dim mark; a hover on it reveals one dim line with the merge
+      const kiesKnop = (c: Deelchat) => {
+        const regel = samenRegel(samen, c.id8)
+        const groep = `deel-${c.id8}`
+        const partner = koppelVan.get(c.id8)
+        const koppelGroep = `deel-koppel-${c.id8}`
+        return (
+          <Box key={`deel-rij-${c.id8}`} flexDirection="column">
+            <Box flexDirection="row">
+              <Button
+                key={`deel-kies-${c.id8}`}
+                {...optie(deelKeuze.has(c.id8), c.titel || c.id8)}
+                onPress={async () => {
+                  // one chat at a time: a click on another one moves the choice
+                  // and at once the second step: a new chat here, or merge with a chat here (not for the chat that is open)
+                  const was = deelKeuze.has(c.id8)
+                  deelKeuze.clear()
+                  if (!was) deelKeuze.add(c.id8)
+                  const open8 = (await $.session.id().catch(() => '')).slice(0, 8)
+                  deelNeem = !was && c.id8 !== open8 ? { chat: c, stap: 'vraag' } : null
+                  await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                }}
+              />
+              {regel ? <Text dimColor hover={{ scope: groep }}>{' ⧉'}</Text> : null}
+              {partner !== undefined ? <Text dimColor hover={{ scope: koppelGroep }}>{' ⇄'}</Text> : null}
+            </Box>
+            {regel ? (
+              <Box display="none" hover={{ scope: groep, display: 'flex' }}>
+                <Text dimColor hover={{ scope: groep }}>
+                  {regel}
+                </Text>
+              </Box>
+            ) : null}
+            {partner !== undefined ? (
+              <Box display="none" hover={{ scope: koppelGroep, display: 'flex' }}>
+                <Text dimColor hover={{ scope: koppelGroep }}>
+                  {tr(`Werkt samen met ${partner}`, `Works together with ${partner}`)}
+                </Text>
+              </Box>
+            ) : null}
+          </Box>
+        )
+      }
+      const gekozen = lijst.filter(c => deelKeuze.has(c.id8))
+      const uitleg = uitlegRegels(abo)
+      // the merge or take-over is written to samengevoegd.json once the prompt is filled (the chat it went into is the open one)
+      const klaar = async (text: string, kies: Deelchat[]) => {
+        const gevuld = await $.prompt.fill({ text, mode: 'replace' }).then(() => true, () => false)
+        if (gevuld && kies.length) await schrijfSamen($, { doel: await $.session.id().catch(() => ''), bronnen: kies.map(c => c.id8), titels: kies.map(c => c.titel || c.id8) })
+        deelKeuze.clear()
+        deelNeem = null
+        deelKoppel = false
+        // the new chat is in the list on the next draw
+        deelLijst = null
+        await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+      }
+      // a new empty chat first, so the request does not land in the open one; without one, the request is copied for pasting
+      const neem = async (c: Deelchat) => {
+        const tekst = neemTekst(c.id8, c.pad) + (deelKoppel ? "\n" + koppelRegel(c) : "")
+        // the host takes { id } or { messages } (not {}): an empty list of rows is the new, empty conversation
+        const nieuw = await $.session.load({ messages: [] }).then(r => !!r && !r.skip, () => false)
+        if (!nieuw) {
+          // the desktop app cannot clear its chat, but it opens a new one with the request filled in through its own link
+          const geopend = await opent($, tekst)
+          if (geopend) deelLijst = null
+          deelNeem = null
+          deelKoppel = false
+          if (!geopend) await $.ui.copy({ text: tekst }).catch(() => null)
+          $.ui.toast(geopend ? tr('Nieuwe chat geopend: druk daar op Enter', 'New chat opened: press Enter there') : tr('Gekopieerd: open een nieuwe chat en plak', 'Copied: open a new chat and paste'))
+          await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+          return
+        }
+        await klaar(tekst, [c])
+      }
+      // the merge into a chat of this account: the open one (doel null) takes the request here; another one is opened first, and when
+      // that fails the request is copied for pasting in the open chat
+      const samenIn = async (c: Deelchat, doel: Deelchat | null) => {
+        const tekst = samenTekst([c]) + (deelKoppel ? "\n" + koppelRegel(c) : "")
+        if (doel) {
+          const geopend = await $.session.load({ id: sessieNaam(doel.pad) }).then(r => !!r && !r.skip, () => false)
+          if (!geopend) {
+            deelNeem = null
+            deelKoppel = false
+            await $.ui.copy({ text: tekst }).catch(() => null)
+            $.ui.toast(tr('Gekopieerd: open die chat en plak', 'Copied: open that chat and paste'))
+            await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+            return
+          }
+        }
+        await klaar(tekst, [c])
+      }
+      // a click on a chat (not the open one) asks at once where to continue it
+      const nu = await $.session.id().catch(() => '')
+      const openId8 = nu.slice(0, 8)
+      const neemKeuze = gekozen.length === 1 && gekozen[0]!.id8 !== openId8 ? gekozen[0]! : null
+      const vervolg = deelNeem
+      const eigen = overig.filter(c => c.id8 !== openId8 && c.id8 !== vervolg?.chat.id8)
+      return (
+        <Box flexDirection="column">
+          {kop}
+          <Text bold>{tr('Waarom een tweede abonnement', 'Why a second subscription')}</Text>
+          {uitleg.map((z, i) => (
+            <Text key={`uitleg-${i}`}>{z}</Text>
+          ))}
+          <Text dimColor>{bronRegel()}</Text>
+          <Box marginTop={1} flexDirection="column">
+            <Text bold>{tr('Accounts', 'Accounts')}</Text>
+            <Text>
+              {aantal < 2
+                ? tr('Op deze computer is één account.', 'This computer has one account.')
+                : tr(`Op deze computer zijn ${aantal} accounts.`, `This computer has ${aantal} accounts.`)}
+            </Text>
+            {aantal < 2 ? (
+              <Button
+                key="deel-koppel"
+                label={tr('Koppel tweede abo', 'Link a second subscription')}
+                onPress={async () => {
+                  await $.prompt.fill({ text: '/login', mode: 'replace' }).catch(() => null)
+                }}
+              />
+            ) : null}
+            {eigenAcc.email ? <Text>{tr(`Dit account: ${eigenAcc.email}`, `This account: ${eigenAcc.email}`)}</Text> : null}
+            {anderAccs.map(a =>
+              accEmails[a] ? (
+                <Text key={`ander-${a}`}>{tr(`Ander account: ${accEmails[a]}`, `Other account: ${accEmails[a]}`)}</Text>
+              ) : (
+                <Text key={`ander-${a}`} dimColor>{tr('nog onbekend: open daar één keer een chat', 'not known yet: open one chat there')}</Text>
+              ),
+            )}
+            <Text dimColor>{tr('Wisselen: /login in de terminal, of af- en aanmelden via het menu van de desktop-app.', 'To switch: /login in the terminal, or sign out and back in from the desktop app menu.')}</Text>
+          </Box>
+          <Box marginTop={1} flexDirection="column">
+            <Text bold>{tr('Chats op deze computer', 'Chats on this computer')}</Text>
+            <Text dimColor>{tr('Klik op een chat om hem hier voort te zetten.', 'Click a chat to continue it here.')}</Text>
+            {Input ? (
+              <Box flexDirection="row" columnGap={1}>
+                <Input
+                  key="deel-zoek"
+                  label={tr('Zoek:', 'Search:')}
+                  placeholder={tr('deel van de naam', 'part of the name')}
+                  submitLabel={tr('zoeken', 'search')}
+                  value={deelZoek}
+                  onSubmit={async (value: string) => {
+                    deelZoek = String(value ?? '').slice(0, 100)
+                    await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                  }}
+                />
+                {zoek ? (
+                  <Button
+                    key="deel-zoek-weg"
+                    dimColor
+                    label={tr('wis', 'clear')}
+                    onPress={async () => {
+                      deelZoek = ''
+                      await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                    }}
+                  />
+                ) : null}
+              </Box>
+            ) : null}
+            {zoek && !anderen.length && !overig.length ? <Text dimColor>{tr('Geen chat met die naam.', 'No chat with that name.')}</Text> : null}
+            {anderen.length ? <Text bold>{tr('Van je andere account', 'Of your other account')}</Text> : null}
+            {kort(anderen).map(kiesKnop)}
+            {anderen.length ? <Text bold>{tr('Van dit account en overige', 'Of this account and others')}</Text> : null}
+            {kort(overig).map(kiesKnop)}
+            {!zoek && (anderen.length > DEEL_KORT || overig.length > DEEL_KORT) ? (
+              <Button
+                key="deel-meer"
+                dimColor
+                label={deelMeer ? tr('Toon minder', 'Show fewer') : tr(`Toon alle ${lijst.length}`, `Show all ${lijst.length}`)}
+                onPress={async () => {
+                  deelMeer = !deelMeer
+                  await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                }}
+              />
+            ) : null}
+          </Box>
+          <Box marginTop={1} flexDirection="column">
+            {vervolg === null && gekozen.length === 1 && !neemKeuze ? <Text dimColor>{tr('Dit is de chat die open is.', 'This is the chat that is open.')}</Text> : null}
+            {vervolg && vervolg.stap === 'vraag' ? (
+              <Box flexDirection="column">
+                <Text bold>{tr('Waar wil je verder?', 'Where do you want to continue?')}</Text>
+                <Button
+                  key="deel-samenwerk"
+                  label={deelKoppel ? tr('☑ Laat de chats daarna samenwerken', '☑ Let the chats work together from then on') : tr('☐ Laat de chats daarna samenwerken', '☐ Let the chats work together from then on')}
+                  onPress={async () => {
+                    deelKoppel = !deelKoppel
+                    await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                  }}
+                />
+                <Button key="deel-nieuw" variant="primary" label={tr('In een nieuwe chat', 'In a new chat')} onPress={() => neem(vervolg.chat)} />
+                <Button
+                  key="deel-samen"
+                  label={tr('Samenvoegen met een chat van dit account', 'Merge with a chat of this account')}
+                  onPress={async () => {
+                    deelNeem = { chat: vervolg.chat, stap: 'samen' }
+                    await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                  }}
+                />
+                <Button
+                  key="deel-terug"
+                  dimColor
+                  label={tr('Annuleer', 'Cancel')}
+                  onPress={async () => {
+                    deelNeem = null
+                    deelKoppel = false
+                    await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                  }}
+                />
+              </Box>
+            ) : null}
+            {vervolg && vervolg.stap === 'samen' ? (
+              <Box flexDirection="column">
+                <Text bold>{tr('Samenvoegen met welke chat van dit account?', 'Merge with which chat of this account?')}</Text>
+                <Button
+                  key="deel-samenwerk"
+                  label={deelKoppel ? tr('☑ Laat de chats daarna samenwerken', '☑ Let the chats work together from then on') : tr('☐ Laat de chats daarna samenwerken', '☐ Let the chats work together from then on')}
+                  onPress={async () => {
+                    deelKoppel = !deelKoppel
+                    await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                  }}
+                />
+                <Button key={`deel-doel-${openId8}`} variant="primary" label={tr('Deze chat (open)', 'This chat (open)')} onPress={() => samenIn(vervolg.chat, null)} />
+                {kort(eigen).map(c => (
+                  <Button key={`deel-doel-${c.id8}`} label={c.titel || c.id8} onPress={() => samenIn(vervolg.chat, c)} />
+                ))}
+                <Button
+                  key="deel-terug"
+                  dimColor
+                  label={tr('Annuleer', 'Cancel')}
+                  onPress={async () => {
+                    deelNeem = null
+                    deelKoppel = false
+                    await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                  }}
+                />
+              </Box>
+            ) : null}
+            {gekozen.length ? <Text dimColor>{tr('De knop zet het verzoek klaar; je verstuurt het zelf.', 'The button puts the request ready; you send it yourself.')}</Text> : null}
+          </Box>
+        </Box>
+      )
+    }
+
     if (p.tab === 'verbruik') {
       const limieten = await $.session
         .usage()
@@ -4750,7 +5550,7 @@ export const register: Register = on => {
               <Text size="title" weight="bold" bold color="success">
                 {delen(sb.totaal.eigen)[0]}
               </Text>
-              <Text dimColor>{[tr('aantoonbaar door tokensaver, live geteld', 'demonstrably by tokensaver, counted live'), delen(sb.totaal.eigen)[1]].filter(Boolean).join(' · ')}</Text>
+              <Text dimColor>{[tr('aantoonbaar door tokensaver, live geteld', 'demonstrably by tokensaver, counted live') + ((sb.totaal.onderdeel.venster ?? 0) >= 0.005 ? tr(' (samenvatten berekend)', ' (compacting calculated)') : ''), delen(sb.totaal.eigen)[1]].filter(Boolean).join(' · ')}</Text>
             </Box>
             {pv && pvVerschil > 0 && (
               <Box marginTop={1} flexDirection="column">
@@ -4761,7 +5561,15 @@ export const register: Register = on => {
               </Box>
             )}
             <Box marginTop={1} flexDirection="column">
-              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, pv && pvVerschil > 0 ? `${soort} · ${vanZonder(v)}` : soort, dollar(v))))}
+              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, pv && pvVerschil > 0 && !isMeerDanVerschil ? `${soort} · ${vanZonder(v)}` : soort, dollar(v))))}
+              {isMeerDanVerschil && (
+                <Text dimColor>
+                  {tr(
+                    'Deze delen zijn samen groter dan het verschil hierboven. Ze zijn per ingreep geteld of berekend; het verschil is een gemiddelde per verzoek. Daarom staat er geen percentage bij.',
+                    'Together these parts are larger than the difference above. They are counted or calculated per action; the difference is an average per request. So no percentage is shown.',
+                  )}
+                </Text>
+              )}
               {pv && pvVerschil > 0 && rest >= 0.005 && (
                 <Text dimColor>
                   {tr(
@@ -4808,15 +5616,15 @@ export const register: Register = on => {
             )}
             <Text dimColor>
               {tr(
-                'Live geteld: tokensaver-techniek is wat tokensaver bij elk verzoek zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden). Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
-                "Counted live: tokensaver's technique is what tokensaver itself demonstrably left out with each request (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm). Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
+                'Live geteld: tokensaver-techniek is wat tokensaver bij elk verzoek zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden); eerder samenvatten zit erin en is per verzoek berekend. Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
+                "Counted live: tokensaver's technique is what tokensaver itself demonstrably left out with each request (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm); compacting earlier is in it and is calculated per request. Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
               )}
             </Text>
             {vensterExtra >= 0.005 && (
               <Text dimColor>
                 {tr(
-                  `Eerder samenvatten, achteraf berekend: tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live. Telt niet voor de 5%.`,
-                  `Compacting earlier, calculated afterwards: tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique. Does not count for the 5%.`,
+                  `Eerder samenvatten, achteraf berekend: tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live; alleen dat deel telt voor de 5%.`,
+                  `Compacting earlier, calculated afterwards: tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique; only that part counts for the 5%.`,
                 )}
               </Text>
             )}
@@ -4848,10 +5656,22 @@ export const register: Register = on => {
           'bespaard',
           'success',
         )}
-        {!p.meer && UITZETBAAR.filter(o => vz.uit[o]).map(o => (
-          <Text key={`vanzelf-${o}`} color="warning">
-            ⚠ {uitTekst(o, vz.uit[o] as Vanzelf['uit'][string])} {tr('(zet weer aan onder Meer details)', '(turn it back on under More details)')}
-          </Text>
+        {!p.meer && UITZETBAAR.filter(o => toonMelding(vz.uit[o], dagNu)).map(o => (
+          <Box key={`vanzelf-${o}`} flexDirection="column">
+            <Text color="warning">
+              ⚠ {uitTekst(o, vz.uit[o] as Vanzelf['uit'][string])} {tr('(zet weer aan onder Meer details)', '(turn it back on under More details)')}
+            </Text>
+            <Button
+              key={`vanzelf-weg-${o}`}
+              plain
+              dimColor
+              label={tr('✕ Verberg', '✕ Dismiss')}
+              onPress={async () => {
+                await meldingWeg($, o).catch(() => undefined)
+                await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+              }}
+            />
+          </Box>
         ))}
         <Box marginTop={1}>
           <Button key="meer" plain dimColor label={p.meer ? tr('▾ Minder details', '▾ Fewer details') : tr('▸ Meer details', '▸ More details')} onPress={async () => void (await update($, paneel, q => ({ ...q, meer: !q.meer })))} />
@@ -4949,13 +5769,13 @@ export const register: Register = on => {
           <Button
             key="ai"
             variant="primary"
-            label={p.bezig ? tr('AI denkt na…', 'AI is thinking…') : tr('AI: stel de beste instellingen voor', 'AI: suggest the best settings')}
+            label={p.bezig ? tr('AI denkt na…', 'AI is thinking…') : tr('AI: stel instellingen voor hulpagents voor', 'AI: suggest subagent settings')}
             onPress={async () => {
               if ((await read($, paneel)).bezig) return
               await update($, paneel, q => ({ ...q, bezig: true, advies: null, melding: '' }))
               let advies = null
               try {
-                const r = await $.model.complete({ model: 'sonnet', prompt: vraag(x, nu), maxTokens: 600, timeoutMs: 40000 })
+                const r = await $.model.complete({ model: 'sonnet', prompt: vraag(x, nu, { model: sb.week.schatting[GESCHAT_MODEL] ?? 0, denk: sb.week.schatting[GESCHAT] ?? 0 }),maxTokens: 600, timeoutMs: 40000 })
                 if (r.isAnswered) {
                   const usd = r.usage && r.model ? kosten(volNaam(r.model), { model: volNaam(r.model), ...r.usage }) : null
                   await logRegel($, { k: 'eigen', wat: 'advies', m: logSoort(r.model), ...tokensVan(r.usage), usd: usd === null ? null : r6(usd) })

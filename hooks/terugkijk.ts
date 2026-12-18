@@ -96,14 +96,15 @@ const samen = (a: Uint8Array, b: Uint8Array) => {
  * The lines of a file, read in pieces of at most `stuk` bytes. A line is cut only at a newline byte, so a UTF-8 character is never
  * split; a trailing \r is taken off, as readline did. A last line without a newline is still a line.
  */
-export async function* regels($: EngineInterface, f: string, grootte: number, stuk = STUK): AsyncGenerator<string> {
+export async function* regels($: EngineInterface, f: string, grootte: number, stuk = STUK, van = 0): AsyncGenerator<string> {
   const dec = new TextDecoder('utf-8', { ignoreBOM: true })
   const lijn = (b: Uint8Array) => {
     const s = dec.decode(b)
     return s.endsWith('\r') ? s.slice(0, -1) : s
   }
   let rest: Uint8Array = new Uint8Array(0)
-  for (let off = 0; off < grootte; off += stuk) {
+  // van: start further on, for the tail of a file; the first line is then a broken piece the caller must tolerate
+  for (let off = van; off < grootte; off += stuk) {
     const { base64 } = (await $.fs.read(f, { as: 'bytes', offset: off, length: Math.min(stuk, grootte - off) })) as { base64: string }
     const buf = samen(rest, naarBytes(base64))
     let start = 0

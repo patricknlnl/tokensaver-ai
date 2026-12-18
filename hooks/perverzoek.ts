@@ -156,5 +156,5 @@ export const verschilWaar = (p: PerVerzoek | null): Waar[] | null => {
 
   return [rij('nieuw', v => v.schrijf + v.in), rij('uit', v => v.uit), rij('lees', v => v.lees)]
 }
-/** Remade at most once a day, and at once when the file is from before the look-back on compacting earlier. */
-export const moetPerVerzoek = (p: PerVerzoek | null, nu: number, sinds: string) => sinds !== '' && (!p || p.sinds !== sinds || !p.na.venster || !(nu - Date.parse(p.gemaakt) < 864e5))
+/** Remade at most once an hour, and at once when the file is from before the look-back on compacting earlier. */
+export const moetPerVerzoek = (p: PerVerzoek | null, nu: number, sinds: string) => sinds !== '' && (!p || p.sinds !== sinds || !p.na.venster || !(nu - Date.parse(p.gemaakt) < 36e5))

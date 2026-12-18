@@ -210,6 +210,8 @@ export const voegSpaar = (schijf: SpaarBoek, erbij: SpaarBoek): SpaarBoek => {
   return { v: 1, dag: Object.fromEntries(dagen.map(d => [d, uit.dag[d] as Record<string, SpaarPost>])) }
 }
 
+/** The book from one day on (YYYY-MM-DD): for a table that sits beside a look-back over the same days. No day given: the whole book. */
+export const spaarVanaf = (b: SpaarBoek, dag: string): SpaarBoek => (dag ? { v: 1, dag: Object.fromEntries(Object.entries(b.dag).filter(([d]) => d >= dag)) } : b)
 /** Counted savings of a period at API list price, split by where the requests were paid from; `geschat` is apart. */
 export type Herkomst = { api: number; abo: number; onbekend: number }
 // `eigen` is what the saver itself left out (kaart, browser, long output, short start); `instelling` what a limit the person

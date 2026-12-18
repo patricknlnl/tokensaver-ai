@@ -17,10 +17,12 @@ export const BEELD_SCHEMA = {
 // only when its own model is known to be Fable (hulpModel: the model its last request ran on), never on the main chat's.
 // Sonnet gets Verdana 11 ('midden'): on 5 December 2026 (toernooi/groot) four Sonnet readers read three files of 200 kB in it 80 of 80
 // right, for about 40% fewer tokens than the large letters (Verdana 8 gave Sonnet 7 real misreadings in prose, Verdana 10 four).
+// Opus gets Verdana 11 too: on 17 December 2026 (toernooi/beeld5) an Opus reader read five files in it 69 of 69 exact answers right
+// (one run); with the large letters an image only paid off from about 3000 characters, with these from about 1000.
 export const beeldStand = (model: string, isHulp: boolean, hulpModel = ''): 'dicht' | 'midden' | 'veilig' => {
   const m = isHulp ? hulpModel : model
 
-  return /fable/.test(m) ? 'dicht' : /sonnet/.test(m) ? 'midden' : 'veilig'
+  return /fable/.test(m) ? 'dicht' : /sonnet|opus/.test(m) ? 'midden' : 'veilig'
 }
 
 // The same path however it was written: one key for 'read as images only' and for the Read or Edit that follows.
@@ -97,7 +99,7 @@ export const DWING_KOP = (kop: string) =>
 // text. Bash and PowerShell themselves give an output that is an image (a data: address in stdout, isImage) to the model as an
 // image, so the command runs as always and only what the model gets back changes. The first line in the image says where the text is.
 export const UITVOER_KOP = (pad: string) => `[tokensaver.ai: this output is an image of the text; a character may be misread. The exact text: Read ${pad} with offset and limit.]`
-export const magUitvoerBeeld = (model: string, isHulp: boolean, tekens: number, hulpModel = '') => beeldStand(model, isHulp, hulpModel) === 'dicht' && tekens >= MIN_TEKENS
+export const magUitvoerBeeld = (model: string, isHulp: boolean, tekens: number, hulpModel = '', keuze = '') => beeldVoorModel(keuze, model, isHulp, hulpModel) && tekens >= MIN_TEKENS
 
 /** beeld.py's exit code when too much of the text has no glyph in its font (Chinese, emoji): it draws nothing and the text goes as text. */
 export const GEEN_GLYPHS = 3
@@ -141,4 +143,81 @@ export const kiesVenster = (bestand: string | null, eigen: string | undefined, g
     return Number.isFinite(n) && n >= 100_000 && n <= 1_000_000 ? String(n) : null
   }
   return geheugen && !eigen ? '200000' : null
+}
+
+const LINK = /https?:\/\/[^\s"'<>)\]]+/g
+const EXACT = /https?:\/\/[^\s"'<>)\]]+|\b(?=[\w.:-]*\d)(?=[\w.:-]*[A-Za-z_])\w[\w.:-]*\w\b|\b\d{4,}\b/g
+/** What a misread in an image would break when it is used in a next call: links, ids, element refs and long numbers, exactly as they
+ * stand in the text, one line each as `<line number>: <values>`. `alleenLinks`: links only (a web page is full of numbers). */
+export const exacteLijst = (tekst: string, alleenLinks = false): string =>
+  tekst
+    .split('\n')
+    .map((r, n) => {
+      const g = [...new Set(r.match(alleenLinks ? LINK : EXACT) ?? [])]
+      return g.length > 0 ? `${n + 1}: ${g.join(' ')}` : ''
+    })
+    .filter(Boolean)
+    .join('\n')
+
+// Numbers and codes: a link, or a run of letters, digits and . , : / - _ % that has a digit in it.
+const WAARDE = /https?:\/\/[^\s"'<>)\]]+|[\p{L}\p{N}_.,:\/%-]+/gu
+// Characters that do not belong to a value at either end: a sentence's full stop, a comma, a colon, a slash, a dash.
+const WAARDE_RAND = /^[.,:\/-]+|[.,:\/-]+$/g
+const isWaarde = (w: string) => /^https?:\/\//.test(w) || /\p{Nd}/u.test(w)
+// Words kept around a value on a line that has more than one: which number belongs to what stands before and after it.
+const WOORDEN_VOOR = 2
+const WOORDEN_NA = 3
+/** Numbers and codes, not words, exactly as they stand in the text, one line each as `<line number>: <values>`; `eerste` is the number
+ * of the first line. The image carries the number of each of these lines (CIJFERNR in beeld.py), so list and image meet on the line.
+ * With `woorden`, a line with more than one value gives each with the words around it, as they stand, and … where words were left
+ * out. Measured on 18 December 2026 (swebench/METINGEN.md): from bare values readers took the wrong one of the amounts on a line
+ * (1, 1, 2 and 5 wrong of 69 with Fable), also with the line's number in the image; with the words 0 and 1. On, though the words
+ * cost a third of the saving on text with many amounts (35% to 57% of the price as text). */
+export const cijferLijst = (tekst: string, eerste = 1, woorden = true): string =>
+  tekst
+    .split('\n')
+    .map((r, n) => {
+      const g = [...new Set((r.match(WAARDE) ?? []).map(w => w.replace(WAARDE_RAND, '')))].filter(isWaarde)
+      if (g.length === 0) return ''
+      if (g.length === 1 || !woorden) return `${n + eerste}: ${g.join(' ')}`
+      const w = r.split(/\s+/).filter(Boolean)
+      const mee = w.map(() => false)
+      w.forEach((x, i) => {
+        if (!(x.match(WAARDE) ?? []).some(isWaarde)) return
+        for (let j = Math.max(0, i - WOORDEN_VOOR); j <= Math.min(w.length - 1, i + WOORDEN_NA); j++) mee[j] = true
+      })
+      const uit: string[] = []
+      w.forEach((x, i) => {
+        if (mee[i]) uit.push(x)
+        else if (i > 0 && mee[i - 1]) uit.push('…')
+      })
+      return `${n + eerste}: ${uit.join(' ')}`
+    })
+    .filter(Boolean)
+    .join('\n')
+
+// Very common function words of the languages the model knows well (a word that is in two of them counts once).
+const VEEL_GEBRUIKT = new Set([
+  // English
+  'the', 'and', 'of', 'to', 'in', 'is', 'that', 'it', 'for', 'with', 'on', 'as', 'are', 'was', 'be', 'this', 'have', 'from', 'or', 'by', 'not', 'you', 'they', 'we', 'at',
+  // Dutch
+  'de', 'het', 'een', 'en', 'van', 'ik', 'je', 'dat', 'die', 'niet', 'zijn', 'op', 'te', 'met', 'voor', 'er', 'maar', 'ook', 'aan', 'dit', 'naar', 'wat', 'hij', 'wij', 'bij', 'nog',
+  // German
+  'der', 'und', 'das', 'ist', 'nicht', 'ich', 'sie', 'es', 'mit', 'von', 'zu', 'ein', 'eine', 'auf', 'für', 'dem', 'den', 'sich', 'auch', 'im', 'dass', 'wir', 'oder', 'aber', 'wie',
+  // French
+  'le', 'la', 'les', 'des', 'et', 'un', 'une', 'du', 'que', 'qui', 'est', 'pour', 'dans', 'pas', 'ce', 'il', 'sur', 'au', 'avec', 'ne', 'nous', 'vous', 'plus',
+  // Spanish
+  'el', 'los', 'las', 'y', 'es', 'por', 'con', 'para', 'del', 'su', 'al', 'lo', 'como', 'más', 'pero', 'sus', 'le', 'ya',
+  // Italian
+  'il', 'di', 'che', 'e', 'per', 'non', 'sono', 'della', 'nel', 'anche', 'come', 'più', 'questo', 'gli', 'ma', 'ci', 'si',
+  // Portuguese
+  'o', 'os', 'do', 'da', 'em', 'um', 'uma', 'na', 'no', 'ao', 'dos', 'é',
+])
+/** Images only for a language the model knows well. Code and data always pass; a text needs at least 12% of its first words to be common function words. */
+export const bekendeTaal = (tekst: string, pad: string): boolean => {
+  if (!/\.(?:md|txt|html?)$/i.test(pad)) return true
+  const woorden = tekst.slice(0, 6000).toLowerCase().match(/\p{L}+/gu) ?? []
+  if (woorden.length < 40) return true
+
+  return woorden.filter(w => VEEL_GEBRUIKT.has(w)).length >= 0.12 * woorden.length
 }

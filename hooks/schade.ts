@@ -51,7 +51,7 @@ export const schadeBeeld = (b: SchadeBoek, vandaag: string, na = ''): SchadeBeel
 export const UITZETBAAR = ['kaart', 'kort', 'warm', 'beeld'] as const
 export type Uitzetbaar = (typeof UITZETBAAR)[number]
 /** LeanMap/vanzelf.json: what went off by itself (day and why), and the day a person put a part back on: its week starts again there. */
-export type Vanzelf = { v: 1; uit: Record<string, { dag: string; reden: 'geld' | 'omzeild'; usd: number; n: number; terug: number }>; aan: Record<string, string> }
+export type Vanzelf = { v: 1; uit: Record<string, { dag: string; reden: 'geld' | 'omzeild'; usd: number; n: number; terug: number; weg?: boolean }>; aan: Record<string, string> }
 export const leegVanzelf = (): Vanzelf => ({ v: 1, uit: {}, aan: {} })
 export const leesVanzelf = (tekst: string): Vanzelf => {
   try {
@@ -102,6 +102,15 @@ export const moetUit = (spaar: SpaarBoek, schade: SchadeBoek, v: Vanzelf, vandaa
   return uit
 }
 export const zetUit = (v: Vanzelf, dag: string, x: ReturnType<typeof moetUit>[number]): Vanzelf => ({ ...v, uit: { ...v.uit, [x.onderdeel]: { dag, reden: x.reden, usd: x.usd, n: x.n, terug: x.terug } } })
+/** The warning in the pane shows for this many days after the part went off, unless it was dismissed earlier. */
+export const MELD_DAGEN = 3
+export const toonMelding = (x: Vanzelf['uit'][string] | undefined, dagNu: string) =>
+  !!x && !x.weg && (Date.parse(dagNu) - Date.parse(x.dag)) / 864e5 < MELD_DAGEN
+export const zetWeg = (v: Vanzelf, onderdeel: string): Vanzelf => {
+  const x = v.uit[onderdeel]
+
+  return x ? { ...v, uit: { ...v.uit, [onderdeel]: { ...x, weg: true } } } : v
+}
 export const zetWeerAan = (v: Vanzelf, onderdeel: string, dag: string): Vanzelf => {
   const { [onderdeel]: _weg, ...rest } = v.uit
   void _weg

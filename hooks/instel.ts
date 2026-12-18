@@ -154,7 +154,8 @@ export const SCHEMA = {
   additionalProperties: false,
 } as const
 const geld = (n: number) => dollar(n)
-export const vraag = (x: Beeld, nu: Keuze) =>
+/** `al`: what the limits set now already made cheaper over the last week (calculated and estimated), so a limit that works is not read as a saving of $0. */
+export const vraag = (x: Beeld, nu: Keuze, al: { model: number; denk: number } = { model: 0, denk: 0 }) =>
   [
     t(
       'Je kiest twee instellingen van een plugin die het tokenverbruik van Claude Code verlaagt. Kies wat het meeste bespaart zonder merkbaar slechter werk. Wees voorzichtig: wat niet gemeten is, telt als risico.',
@@ -207,6 +208,19 @@ export const vraag = (x: Beeld, nu: Keuze) =>
     ),
     '',
     t(`Nu ingesteld: hulpmodel "${nu.hulpmodel}", hulpdenken "${nu.hulpdenken}".`, `Set now: hulpmodel "${nu.hulpmodel}", hulpdenken "${nu.hulpdenken}".`),
+    nu.hulpmodel
+      ? t(
+          `De grens op het hulpmodel die nu staat, scheelde de laatste week al ${geld(al.model)} (berekend). Het verbruik hierboven is met die grens gemaakt: de bedragen bij instelling 1 komen daar bovenop, en met "" vervalt wat de grens nu scheelt.`,
+          `The subagent model limit set now already saved ${geld(al.model)} over the last week (calculated). The use above was made with that limit: the amounts under setting 1 come on top of it, and "" gives up what the limit saves now.`,
+        )
+      : '',
+    nu.hulpdenken
+      ? t(
+          `De grens op het denkniveau die nu staat, scheelde de laatste week al ${geld(al.denk)} (geschat). De bedragen bij instelling 2 komen daar bovenop, en met "" vervalt wat de grens nu scheelt.`,
+          `The subagent thinking limit set now already saved ${geld(al.denk)} over the last week (estimated). The amounts under setting 2 come on top of it, and "" gives up what the limit saves now.`,
+        )
+      : '',
+    nu.hulpmodel || nu.hulpdenken ? t('Een bedrag van $0 bij de grens die al staat is dus geen reden om hem los te laten.', 'So an amount of $0 for the limit already set is no reason to drop it.') : '',
     x.dagen < 2 || x.usd < 5 ? t('Er zijn nog weinig cijfers: verander dan niets of kies alleen wat gemeten is.', 'There are few figures yet: then change nothing, or choose only what has been measured.') : '',
     t(
       'Antwoord met JSON: hulpmodel, hulpdenken en uitleg (hoogstens drie korte zinnen in gewoon Nederlands, met het bedrag dat je verwacht en wat het risico is).',

@@ -20,6 +20,8 @@ NUMMERS = os.environ.get("BEELD_NUMMERS") == "1"
 # About every OM-th line carries its line number (blue, at the right end of its row, in room the column leaves empty: a margin
 # on the left cost 13% more tokens, measured), so a model can Read exactly the lines it must check. 0 turns it off.
 OM = int(os.environ["BEELD_OM"]) if os.environ.get("BEELD_OM", "").lstrip("-").isdigit() else 5
+# Every line with a digit in it carries its number too, where a row of it has room. BEELD_CIJFERNR=0 turns that off.
+CIJFERNR = os.environ.get("BEELD_CIJFERNR") != "0"
 BLAUW = (0, 90, 200)
 # letter types, size, and what is taken off the row height. Verdana 8 has rows of 11 pixels; at 10 Fable read as well
 # (279 of 280 fields both, 4 December 2026), at 9 worse (270), and narrower letters (Tahoma 8) worse still (260 to 263).
@@ -28,7 +30,7 @@ SYNTAX_INSPRONG = {".py", ".pyi", ".pyw", ".yml", ".yaml", ".pug", ".jade", ".ha
 # Share of the visible characters that may lack a glyph. Each becomes an escape of 4 to 10 characters: above this the image
 # is both wider and unreadable (CJK text, emoji) and the plain text is the better choice.
 MAX_ONTBREKEND = 0.01
-STAND = {"veilig": (("consola.ttf", "Menlo.ttc", "DejaVuSansMono.ttf"), 16, 0), "midden": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "gemini": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "dicht": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 8, 1)}
+STAND = {"veilig": (("consola.ttf", "Menlo.ttc", "DejaVuSansMono.ttf"), 16, 0), "midden": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "gemini": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "dicht": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 8, 1), "dicht7": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 7, 1)}
 
 
 def lettertype(namen, px):
@@ -185,6 +187,7 @@ def opmaak(delen, k, per, breedte_van, eerste=1):
         kop += [True] + [False] * (len(nieuw) - 1) if nieuw else []
         gedaan += 1
     volgend = -(-eerste // OM) * OM if OM > 0 and not NUMMERS else 0
+    metcijfer = {nr for nr, rij in zip(nrs, rijen) if any(ch.isdigit() for ch in rij)}
     paginas = []
     for p in range(0, max(1, len(rijen)), per * k):
         blok = rijen[p:p + per * k]
@@ -197,11 +200,25 @@ def opmaak(delen, k, per, breedte_van, eerste=1):
                 bereik.append((n[0], n[-1]))
             w = max([breedte_van(t) for t in kolom] or [0])
             merk = {}
+            past = lambda i: breedte_van(kolom[i]) + breedte_van(f"  {n[i]}") <= w
             for i, t in enumerate(kolom):
                 # the first row of the first line at or past the next multiple that leaves room for its number
-                if volgend and kop[p + c + i] and n[i] >= volgend and breedte_van(t) + breedte_van(f"  {n[i]}") <= w:
+                if volgend and kop[p + c + i] and n[i] >= volgend and past(i):
                     merk[i] = n[i]
                     volgend = (n[i] // OM + 1) * OM
+            # a line with a digit in it is in the list of exact values that comes with the images (cijferLijst in beeld.ts): its
+            # number goes on the first of its rows in this column that has room, so the list and the image meet on the line
+            if volgend and CIJFERNR:
+                i = 0
+                while i < len(kolom):
+                    j = i
+                    while j + 1 < len(kolom) and n[j + 1] == n[i]:
+                        j += 1
+                    if n[i] in metcijfer and not any(r in merk for r in range(i, j + 1)):
+                        r = next((r for r in range(i, j + 1) if past(r)), None)
+                        if r is not None:
+                            merk[r] = n[i]
+                    i = j + 1
             kolommen.append((x, kolom, w, merk))
             x += w + GOOT
         paginas.append((min(BREED, max(40, int(x - GOOT + 4))), n_rij, kolommen, bereik))

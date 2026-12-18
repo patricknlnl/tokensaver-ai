@@ -566,6 +566,27 @@ export const campagne = ({ lokaal = lokaalNu() } = {}) => {
     return ''
   }
 }
+/**
+ * The Google click id the install script left in LeanMap/klik ('' for none or a wrong one). It goes only with the request for the
+ * welcome credit (as g), so the shop can count that welcome as the ad's conversion; never logged, never sent elsewhere, and
+ * removed once the welcome was had or refused for good.
+ */
+export const leesKlik = ({ lokaal = lokaalNu() } = {}) => {
+  try {
+    const g = readFileSync(join(lokaal, 'LeanMap', 'klik'), 'utf8').trim()
+
+    return /^[A-Za-z0-9_-]{10,200}$/.test(g) ? g : ''
+  } catch {
+    return ''
+  }
+}
+const wisKlik = lokaal => {
+  try {
+    unlinkSync(join(lokaal, 'LeanMap', 'klik'))
+  } catch {
+    // already gone
+  }
+}
 /** Where the install came from, short strings only: app (the Claude surface, register.tsx writes it to LeanMap/bron.json with ia), ia (1 interactive),
  * os, via (script: LeanMap/via exists; site or github: the tokensaver-ai marketplace in settings.json; else onbekend). Never throws. */
 export const bronVan = ({ lokaal = lokaalNu(), map = mapNu, config = process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'), platform = process.platform } = {}) => {
@@ -605,11 +626,13 @@ export const leesRef = ({ lokaal = lokaalNu() } = {}) => {
  * The welcome credit, once per computer and per account (the server keeps both). Returns { code: {id,usd,betaald,d,bewijs} }
  * or { fout, klaar: true when asking again will not help }.
  */
-export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), tegoedTekst = '', geheim = geheimNu, map = mapNu, c: kenmerk = campagne(), ref: code = leesRef(), hw: hwWaarde = hw(), org: orgWaarde = org() } = {}) => {
+export const welkom = async ({ server = process.env.TOKENSAVER_SERVER || SERVER, publiek = PUBLIEK, m = machine(), a = account(), tegoedTekst = '', geheim = geheimNu, map = mapNu, c: kenmerk = campagne(), ref: code = leesRef(), hw: hwWaarde = hw(), org: orgWaarde = org(), lokaal = lokaalNu(), g: klik = leesKlik({ lokaal }) } = {}) => {
   const v2 = isV2(tegoedTekst)
   const { n } = vanBestand(tegoedTekst, a, m)
-  const r = await postG(geheim, server, '/welkom', { ...(v2 ? { v: 2, account: a, machine: m, ...(n !== undefined ? { n } : {}) } : { machine: m, account: a }), ...(kenmerk ? { c: kenmerk } : {}), ...(code ? { ref: code } : {}), ...(hwWaarde ? { hw: hwWaarde } : {}), ...(orgWaarde ? { org: orgWaarde } : {}) })
+  const r = await postG(geheim, server, '/welkom', { ...(v2 ? { v: 2, account: a, machine: m, ...(n !== undefined ? { n } : {}) } : { machine: m, account: a }), ...(kenmerk ? { c: kenmerk } : {}), ...(klik ? { g: klik } : {}), ...(code ? { ref: code } : {}), ...(hwWaarde ? { hw: hwWaarde } : {}), ...(orgWaarde ? { org: orgWaarde } : {}) })
   if (!r) return { fout: geenVerbinding() }
+  // the click id is not needed any more once the welcome was given or refused for good (had already)
+  if (r.ok || r.o.klaar === true) wisKlik(lokaal)
   if (!r.ok) return { fout: weigerde({ fout: r.o.fout, status: r.status }), ...(r.o.klaar === true ? { klaar: true } : {}) }
   // the account model: the welcome is on the account; the answer is the new balance (a stand line, no code)
   if (v2) return metStand(r.o, a, m, publiek, n, map) ?? { fout: klopt() }
