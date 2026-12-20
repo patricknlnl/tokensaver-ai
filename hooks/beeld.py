@@ -12,16 +12,38 @@ import json
 import os
 import sys
 
-BREED, HOOG, MAX, KOLOMMEN, GOOT = 1008, 1280, 15, 5, 9
+# The table (hooks/tabel-data.ts) hands its values for this run in BEELD_TABEL: one JSON object {key: value}, passed by register.tsx.
+# Absent or broken JSON, or a value of the wrong kind, leaves the constants below as they are. BEELD_OM, BEELD_CIJFERNR and
+# BEELD_NUMMERS still win over the table when they are set.
+try:
+    TABEL = json.loads(os.environ.get("BEELD_TABEL") or "{}")
+    TABEL = TABEL if isinstance(TABEL, dict) else {}
+except ValueError:
+    TABEL = {}
+
+
+def tabel_waarde(sleutel, standaard):
+    """The value of one key from BEELD_TABEL when it is of the kind of the constant (a bool, a number or a text), else the constant."""
+    v = TABEL.get(sleutel, standaard)
+    if isinstance(standaard, bool):
+        return v if isinstance(v, bool) else standaard
+    if isinstance(standaard, (int, float)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return standaard
+        return int(v) if isinstance(standaard, int) else float(v)
+    return v if isinstance(v, str) else standaard
+
+
+BREED, HOOG, MAX, KOLOMMEN, GOOT = (tabel_waarde(k, d) for k, d in (("BREED", 1008), ("HOOG", 1280), ("MAX", 15), ("KOLOMMEN", 5), ("GOOT", 9)))
 # The file's line number before each line ("54: ..."). On for Gemini (gemini_beeld.py): with it Gemini gave the exact line for 7 of
 # 8 facts and 1 off by one; with only the line range per column, 0 of 8 (off by 3 to 250 lines). Costs about 9% more. Not measured
 # with Claude, so off for the hook. 5 December 2026.
-NUMMERS = os.environ.get("BEELD_NUMMERS") == "1"
+NUMMERS = os.environ.get("BEELD_NUMMERS") == "1" if "BEELD_NUMMERS" in os.environ else tabel_waarde("NUMMERS", False)
 # About every OM-th line carries its line number (blue, at the right end of its row, in room the column leaves empty: a margin
 # on the left cost 13% more tokens, measured), so a model can Read exactly the lines it must check. 0 turns it off.
-OM = int(os.environ["BEELD_OM"]) if os.environ.get("BEELD_OM", "").lstrip("-").isdigit() else 5
+OM = int(os.environ["BEELD_OM"]) if os.environ.get("BEELD_OM", "").lstrip("-").isdigit() else tabel_waarde("OM", 5)
 # Every line with a digit in it carries its number too, where a row of it has room. BEELD_CIJFERNR=0 turns that off.
-CIJFERNR = os.environ.get("BEELD_CIJFERNR") != "0"
+CIJFERNR = os.environ.get("BEELD_CIJFERNR") != "0" if "BEELD_CIJFERNR" in os.environ else tabel_waarde("CIJFERNR", True)
 BLAUW = (0, 90, 200)
 # letter types, size, and what is taken off the row height. Verdana 8 has rows of 11 pixels; at 10 Fable read as well
 # (279 of 280 fields both, 4 December 2026), at 9 worse (270), and narrower letters (Tahoma 8) worse still (260 to 263).
@@ -29,8 +51,23 @@ BLAUW = (0, 90, 200)
 SYNTAX_INSPRONG = {".py", ".pyi", ".pyw", ".yml", ".yaml", ".pug", ".jade", ".haml", ".slim", ".sass", ".styl", ".coffee", ".nim", ".gd", ".fs", ".fsx", ".hs"}
 # Share of the visible characters that may lack a glyph. Each becomes an escape of 4 to 10 characters: above this the image
 # is both wider and unreadable (CJK text, emoji) and the plain text is the better choice.
-MAX_ONTBREKEND = 0.01
-STAND = {"veilig": (("consola.ttf", "Menlo.ttc", "DejaVuSansMono.ttf"), 16, 0), "midden": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "gemini": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1), "dicht": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 8, 1), "dicht7": (("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 7, 1)}
+MAX_ONTBREKEND = tabel_waarde("MAX_ONTBREKEND", 0.01)
+
+
+def stand_van(naam, letters, px, strakker):
+    """(font files, size, pixels off the row height) of one letter style, from BEELD_TABEL where it has them (STAND_<NAAM>_LETTER/PX/STRAKKER)."""
+    lang = naam.upper()
+    namen = tuple(n.strip() for n in str(tabel_waarde(f"STAND_{lang}_LETTER", ",".join(letters))).split(",") if n.strip()) or letters
+    return namen, tabel_waarde(f"STAND_{lang}_PX", px), tabel_waarde(f"STAND_{lang}_STRAKKER", strakker)
+
+
+STAND = {
+    "veilig": stand_van("veilig", ("consola.ttf", "Menlo.ttc", "DejaVuSansMono.ttf"), 16, 0),
+    "midden": stand_van("midden", ("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1),
+    "gemini": stand_van("gemini", ("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 11, 1),
+    "dicht": stand_van("dicht", ("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 8, 1),
+    "dicht7": stand_van("dicht7", ("verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"), 7, 1),
+}
 
 
 def lettertype(namen, px):

@@ -4,6 +4,7 @@
 
 import { dollar, prijs } from './geld'
 import { t } from './taal'
+import { waarde } from './tabel'
 
 /** Per kind of token: fresh input, cache writes, cache reads, output. */
 export type Vier = { in: number; schrijf: number; lees: number; uit: number }
@@ -22,9 +23,9 @@ export type PerVerzoek = {
   na: Vak & { venster?: VensterTerug }
 }
 /** Fewer requests than this in either period: too few to compare. */
-export const MIN_VERZOEKEN = 300
+export const MIN_VERZOEKEN = waarde<number>('MIN_VERZOEKEN')
 /** Fewer requests of one kind before the plugin: too few to compare that kind. */
-export const MIN_SOORT = 50
+export const MIN_SOORT = waarde<number>('MIN_SOORT')
 const isGetal = (n: unknown, min = 0) => typeof n === 'number' && Number.isFinite(n) && n >= min
 const isSoort = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(s => !!s && isGetal(s.verzoeken) && isGetal(s.usd))
 const isVak = (x: unknown): x is Vak => {
@@ -73,7 +74,7 @@ export const soortVerschil = (p: PerVerzoek | null): number | null => {
   for (const [k, na] of Object.entries(p.na.soort)) {
     const voor = vs[k]
     // too few before, or none since: left out
-    if (!voor || voor.verzoeken < MIN_SOORT || !(na.verzoeken > 0)) continue
+    if (!voor || voor.verzoeken < waarde<number>('MIN_SOORT') || !(na.verzoeken > 0)) continue
     som += na.verzoeken * (voor.usd / voor.verzoeken - na.usd / na.verzoeken)
   }
 
@@ -81,7 +82,8 @@ export const soortVerschil = (p: PerVerzoek | null): number | null => {
 }
 /** The two parts for the overview ('42% goedkoper', '$0,118 → $0,068'), or null when there is nothing fair to compare yet. */
 export const perVerzoekDelen = (p: PerVerzoek | null): { kop: string; van: string } | null => {
-  if (!p || p.voor.verzoeken < MIN_VERZOEKEN || p.na.verzoeken < MIN_VERZOEKEN) return null
+  const min = waarde<number>('MIN_VERZOEKEN')
+  if (!p || p.voor.verzoeken < min || p.na.verzoeken < min) return null
   const voor = p.voor.usd / p.voor.verzoeken
   const na = p.na.usd / p.na.verzoeken
   if (!(voor > 0)) return null

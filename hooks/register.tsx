@@ -8,7 +8,7 @@ let paneelVerversen: { cancel: () => void } | null = null
 import { DUW, DUW_EN, leesUren, leestAlleen, onschuldig, PAUZE } from './doorwerk'
 import { codeVan, vensterVan, wensVan } from './opdracht'
 import { SAMEN_ZIN, samen, type Spoor } from './samen'
-import { alleenHoofd, DENK_MIN, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
+import { alleenHoofd, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
 import { PRIJSDATUM, dollar, erbij, isGeld, kapOpen, kostErbij, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
 import type { Geld, Verbruik } from './geld'
 import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
@@ -29,7 +29,7 @@ import type { Functie } from './licentie'
 import { forkKost, gered, gezien, leesKost, leesMax, magWarm, waaromNiet, wachtMs, WARM_MEEST } from './warm'
 import type { Laatste, WarmNiet } from './warm'
 import { isAan, zetCache5 } from './cache5'
-import { GRENS, isLezen, isLui, kort, slaOver } from './kort'
+import { isLezen, isLui, kort, slaOver } from './kort'
 import { type Gezien, HERHAAL_ZIN, isHerhaling } from './herhaal'
 import { UITZETBAAR, boekSchade, isSchade, leegSchade, leegVanzelf, leesVanzelf, moetUit, schadeBeeld, terugTekst, toonMelding, uitTekst, voegSchade, weekGeld, zetUit, zetWeerAan, zetWeg } from './schade'
 import type { SchadeBoek, Vanzelf } from './schade'
@@ -42,10 +42,11 @@ import type { Merk } from './venster'
 import { beurtRegel, deelErbij, draadNaam, instelWaarde, INSTELLINGEN, invoerMaat, isOud, laatsteDeel, LOG_DEEL, LOG_MAX_REGELS, logNaam, promptRegel, r6, schoon, soort as logSoort, tokensVan, toolRegel, verzoekRegel, woord } from './logboek'
 import type { Deel as LogDeel } from './logboek'
 import type { Taal } from './taal'
-import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, KOP_TOKENS, MIN_TEKENS, TEKENS_PER_TOKEN, UITVOER_KOP, GEEN_GLYPHS, magUitvoerBeeld, exacteLijst, cijferLijst, bekendeTaal, beeldKop, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
+import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST, BEELD_TOOL, DWING_KOP, EERST_LEZEN, GEHEUGEN, UITVOER_KOP, magUitvoerBeeld, exacteLijst, cijferLijst, bekendeTaal, beeldKop, beeldEnv, loontBeeld, magDwingen, beeldStand, beeldKeuze, beeldVoorModel, leesBeeldUit, padMerk, padSleutel, kiesVenster, indexUit } from './beeld'
+import { berekenMet, instellingen, leesEigen, programma, regelsIngebouwd, waarde, waardeFout, wisEigen, zetEigen, zetLagen, type Waarde } from './tabel'
 import { GEEN_NIVEAU, heeftZin, isNiveau, metZin, welkNiveau, zinGekozen } from './toernooi'
 import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, KETEN_TOOL, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST, UITSLAG_TOOL, UITSLAGEN, ketenDrempel, ketenZin, ketenTekst, ketenTelling, leesOplossingen, ontdubbel, letterlijk, metKetenZin, stand as ketenStand } from './keten'
-import { isOudePlak, PLAK_MIN, PLAK_MIN_GROOT, plakTekst, verslagTekst, webTekst, zoekTekst } from './plak'
+import { isOudePlak, plakTekst, verslagTekst, webTekst, zoekTekst } from './plak'
 import { meld, stuur, type Kop } from './meld'
 import { perVerzoek } from './perverzoek-meting'
 import { bestanden, regels, terugkijk } from './terugkijk'
@@ -204,6 +205,8 @@ const map = async ($: EngineInterface) => {
 // Checked at each session start; reported once per computer to /tel (LeanMap/node-gemeld marks it done).
 const nodeAtoom = atom({ plugin: 'tokensaver-ai', key: 'node' } as const, false)
 const kijkNode = async ($: EngineInterface) => {
+  kaartHookUit = false
+  kaartHookRuns = 0
   let ok = false
   try {
     const r = await $.process.run(['node', '--version'], { timeoutMs: 10_000 })
@@ -226,16 +229,29 @@ const kijkNode = async ($: EngineInterface) => {
 }
 // kaart-hook.mjs (the map, the reading rules) runs as a hooks module: it needs node, so without node nothing runs and nothing is said.
 // Any problem (no run, a failing run, a timeout, bad JSON) gives null: the event goes on as it was.
+// 15 s and not 5: the run itself takes well under a second, but a cold node start on a slow or scanned Windows pc, plus the map's own
+// node run inside it (3 s at most), went past 5 s at customers (18-12: 5 times on 2 installations, 0.61.28).
+// After one run that threw (a timeout, or node that cannot start; a failing exit code does not throw) the hook is skipped until the
+// next session start (kijkNode): where node itself hangs, a customer waits once, not at every read. The report carries how long the run took (whole seconds), the node version the start check found and whether it was
+// the first run since that check, so the next report shows where it hangs.
+let kaartHookUit = false
+let kaartHookRuns = 0
 const kaartHook = async ($: EngineInterface, invoer: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
+  if (kaartHookUit) return null
+  const eerste = kaartHookRuns++ === 0
+  const begin = await $.clock.now().catch(() => 0)
   try {
     if (await read($, nodeAtoom)) return null
-    const r = await $.process.run(['node', `${$.plugin.root}/hooks/kaart-hook.mjs`], { stdin: JSON.stringify(invoer), timeoutMs: 5000 })
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/kaart-hook.mjs`], { stdin: JSON.stringify(invoer), timeoutMs: 15_000 })
     if (r.exitCode !== 0) return null
     const uit = JSON.parse(String(r.stdout ?? '').trim() || 'null')
     const h = uit?.hookSpecificOutput
     return h && typeof h === 'object' ? (h as Record<string, unknown>) : null
   } catch (x) {
-    meldVeilig($, 'fout', 'kaart-hook', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
+    const tekst = String((x as Error)?.message ?? '')
+    kaartHookUit = true
+    const sec = Math.round(((await $.clock.now().catch(() => begin)) - begin) / 1000)
+    meldVeilig($, 'fout', 'kaart-hook', String((x as Error)?.name || 'stil'), `${tekst.slice(0, 120)} | ${sec}s | node ${nodeVersie || 'onbekend'} | ${eerste ? 'eerste' : 'later'}`)
     return null
   }
 }
@@ -1071,8 +1087,8 @@ let hoofdModelNu = '' // the model the main chat's last request ran on
 const zorgModel = async ($: EngineInterface) => {
   if (hoofdModelNu) return
   const m = (await $.session.model().catch(() => '')).toLowerCase()
-  const f = /fable|opus|sonnet|haiku/.exec(m)?.[0]
-  if (!hoofdModelNu && f) hoofdModelNu = /^claude-[\w-]+$/.test(m) ? m : volNaam(f)
+  const naam = waarde<string>('VOLLE_NAAM', m)
+  if (!hoofdModelNu && naam) hoofdModelNu = /^claude-[\w-]+$/.test(m) ? m : naam
 }
 const zelfLager = new Map<string, string>() // subagent the AI itself asked on a cheaper model -> the main chat's model
 // How hard a subagent may think at most: LeanMap/hulpdenken holds "low", "medium" or nothing (no limit). One file for all chats.
@@ -1373,6 +1389,20 @@ const leesCache5 = async ($: EngineInterface) => {
 let beeldMeerNu = false
 const leesBeeldMeer = async ($: EngineInterface) => (await $.fs.read(`${await map($)}/LeanMap/beeldmeer`).catch(() => '')).trim() === '1'
 const leesBeeldKeuze = async ($: EngineInterface) => beeldKeuze(await $.fs.read(`${await map($)}/LeanMap/beeld`).catch(() => ''))
+// The user's own rules (LeanMap/tabel.json, '' when missing) and the program (TOKENSAVER_PROGRAMMA), read at each session start and prompt: tabel.ts uses them.
+const leesTabel = async ($: EngineInterface) => {
+  const tekst = await $.fs.read(`${await map($)}/LeanMap/tabel.json`).catch(() => '')
+  zetLagen(tekst, (await $.env.get('TOKENSAVER_PROGRAMMA').catch(() => undefined)) ?? undefined)
+}
+// The program, the main chat's model (as the panel knows it) and the own rules' text: what the Geavanceerd card of the settings tab shows and writes for.
+const tabelPaneel = async ($: EngineInterface) => {
+  await zorgModel($).catch(() => undefined)
+  return {
+    prog: programma((await $.env.get('TOKENSAVER_PROGRAMMA').catch(() => undefined)) ?? undefined),
+    model: hoofdModelNu,
+    tekst: await $.fs.read(`${await map($)}/LeanMap/tabel.json`).catch(() => ''),
+  }
+}
 const leesBeeld = async ($: EngineInterface) => {
   try {
     beeldKeuzeNu = await leesBeeldKeuze($)
@@ -2051,7 +2081,7 @@ let standaard: { drempel: number; familie: number } | null = null
 const drempelVoor = (model: string) => (standaard && trap(model) === standaard.familie ? standaard.drempel : null)
 const ctxNu = new Map<string, number>() // loop -> its context at its last request
 const wachtKost = new Map<string, number>() // loop -> what its summary made ahead of time cost, until the compaction that uses it
-const modelVan = (draad: string) => (draad === '' ? hoofdModelNu : (hulpModel.get(draad) ?? ''))
+const modelVan = (draad?: string) => (draad === undefined || draad === '' ? hoofdModelNu : (hulpModel.get(draad) ?? ''))
 // What a compaction's own request cost, on the model of the loop (the engine reports its counts without the model).
 const compactKost = (draad: string, u: { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }) => {
   const model = modelVan(draad)
@@ -2120,7 +2150,7 @@ const reken = ($: EngineInterface, draad: string, u: Verbruik, log?: { deel: Log
       const echt = hoofd ? kosten(u.model, u) : null
       if (duur !== null && echt !== null && duur > echt) boek(GESCHAT_ZELF, duur - echt, 0)
       // a subagent off Fable while the main chat runs on Fable: what its tokens had cost on Fable left the Fable budget (calculated)
-      if (draad !== '' && /fable/.test(hoofdModelNu) && !/fable/.test(u.model)) boek(GESCHAT_FABLE, kosten('claude-fable-5-2', u) ?? 0, 0)
+      if (draad !== '' && waarde<boolean>('FABLE_BUDGET', hoofdModelNu) && !waarde<boolean>('FABLE_BUDGET', u.model)) boek(GESCHAT_FABLE, kosten('claude-fable-5-2', u) ?? 0, 0)
       if (lijst) boek('start', lijst.usd, lijst.tokens)
       if (rondeUsd !== 0) boek('beeld', rondeUsd, 0)
       if (vroeg) boek('venster', vroeg.usd, 0)
@@ -2332,7 +2362,7 @@ const misschienDenk = async ($: EngineInterface) => {
   const nu = await $.clock.now()
   if (laatst === denkBij || !koud(nu, laatst)) return
   const ctx = (await $.session.usage()).context.tokens
-  if (ctx === undefined || ctx < DENK_MIN) return
+  if (ctx === undefined || ctx < waarde<number>('DENK_MIN')) return
   denkBij = laatst
   denkBreek = true
   await schrijfLui($, t, klaar, !d)
@@ -2391,14 +2421,14 @@ const samenvatBeeld = async <T extends { skip?: unknown }>($: EngineInterface, e
     const m = (await map($)).replaceAll('\\', '/')
     if ((!beeldMeerNu && (await $.fs.read(`${m}/LeanMap/samenvatbeeld`).catch(() => '')).trim() !== '1') || !beeldAanNu || (await lees($)) || (await isVanzelfUit($, 'beeld'))) return r
     const oud = r as unknown as { messages?: { role: string; text: string; toolUses: unknown[] }[] }
-    const i = oud.messages?.findIndex(b => b.role === 'user' && typeof b.text === 'string' && b.text.length >= 4000) ?? -1
+    const i = oud.messages?.findIndex(b => b.role === 'user' && typeof b.text === 'string' && b.text.length >= waarde<number>('SAMENVATTING_MIN')) ?? -1
     if (!oud.messages || i < 0) return r
     const samenvatting = oud.messages[i].text
     const chat = (await chatId($).catch(() => '')).slice(0, 8) || 'chat'
     samenvatN++
     const pad = `${m}/LeanMap/geheugen/samenvatting-${chat}-${samenvatN}.txt`
     await $.fs.write(pad, samenvatting)
-    const nieuw = { role: 'user', toolUses: [] as unknown[], text: `${samenvatting.slice(0, 1500)}\n\n[tokensaver.ai: the rest of this summary is kept in ${pad} . Read that file whole, once, before you continue: it comes back as images.]` }
+    const nieuw = { role: 'user', toolUses: [] as unknown[], text: `${samenvatting.slice(0, waarde<number>('SAMENVATTING_KOP'))}\n\n[tokensaver.ai: the rest of this summary is kept in ${pad} . Read that file whole, once, before you continue: it comes back as images.]` }
     await beeldLog($, { k: 'samenvatbeeld', was: samenvatting.length, nu: nieuw.text.length })
     return { ...r, messages: oud.messages.map((b, j) => (j === i ? nieuw : b)) }
   } catch {
@@ -2429,7 +2459,7 @@ const beeldLog = ($: EngineInterface, regel: Record<string, unknown>) => {
 // halfway a line (another chat is writing it) is left for this try. Where no version can be had, only the last try writes without one,
 // as it always was, and only behind a file that was read whole. No pause between the tries: a test's clock does not move by itself.
 // False: the line did not land in this file; it is in the log book all the same.
-const KETEN_POGINGEN = 12
+const KETEN_POGINGEN = waarde<number>('KETEN_POGINGEN')
 const ketenErbij = async ($: EngineInterface, pad: string, regel: string) => {
   let doel = '' // what a write of ours that failed may have left a part of
   for (let rest = KETEN_POGINGEN - 1; rest >= 0; rest--) {
@@ -2494,7 +2524,7 @@ const ketenStart = async ($: EngineInterface, drempel: string) => {
 const leesKetenProef = async ($: EngineInterface): Promise<string> =>
   String((await $.fs.read(`${await map($)}/LeanMap/keten-proef.txt`).catch(() => '')) ?? '')
     .trim()
-    .slice(0, 4000)
+    .slice(0, waarde<number>('KETEN_PROEF_MAX'))
 const ketenZinLog = async ($: EngineInterface, drempel: string, tekens: number, proef = 0) => {
   try {
     const sleutel = `${await chatId($).catch(() => '')}|${drempel}`
@@ -2578,7 +2608,7 @@ const plak = async <T extends { text: string; command?: unknown; isMeta?: unknow
   const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
   const nu = Math.floor(await $.clock.now())
   const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-${nu}.txt`
-  const tekst = plakTekst(e.text, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT)
+  const tekst = plakTekst(e.text, pad, waarde<number>(waarde<boolean>('PLAK_VROEG', hoofdModelNu) ? 'PLAK_MIN' : 'PLAK_MIN_GROOT'))
   if (tekst === null) return e
   await $.fs.write(pad, e.text)
   beeldLog($, { k: 'plak', ...padMerk(pad), tekens: e.text.length, over: tekst.length })
@@ -2600,7 +2630,7 @@ const verslag = async ($: EngineInterface, e: { agentId: string; parentAgentId?:
   const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
   const nu = Math.floor(await $.clock.now())
   const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-v${e.agentId.replace(/\W/g, '').slice(0, 8)}-${nu}.txt`
-  const tekst = verslagTekst(r.text, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT)
+  const tekst = verslagTekst(r.text, pad, waarde<number>(waarde<boolean>('PLAK_VROEG', hoofdModelNu) ? 'PLAK_MIN' : 'PLAK_MIN_GROOT'))
   if (tekst === null) return null
   await $.fs.write(pad, r.text)
   beeldLog($, { k: 'verslag', ...padMerk(pad), tekens: r.text.length, over: tekst.length })
@@ -2700,23 +2730,25 @@ const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javasc
     const r = await $.process
       .run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), beeldStand(hoofdModelNu, e.agentId !== undefined, hulpModel.get(e.agentId ?? '')), `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
         timeoutMs: 30_000,
+        env: beeldEnv(modelVan(e.agentId)),
       })
       .finally(() => {
         tekenend--
       })
     const ms = (await $.clock.now().catch(() => 0)) - start
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
+    const mdl = modelVan(e.agentId)
     const door = async (waarom: string, meer: Record<string, unknown> = {}) => {
       await beeldLog($, { k: 'door', ...merk, waarom, ms, ...meer })
 
       return null
     }
-    if (!u) return door(r.exitCode === GEEN_GLYPHS ? 'tekens' : 'fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
+    if (!u) return door(r.exitCode === waarde<number>('GEEN_GLYPHS', mdl) ? 'tekens' : 'fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0 || u.paginas.length !== 1) return door('past-niet', { tekens: s.length })
-    if (!loontBeeld({ tekens: s.length, tokens: u.tokens + erbij / TEKENS_PER_TOKEN })) return door('geen-winst', { tekens: s.length, tokens: u.tokens, erbij })
+    if (!loontBeeld({ tekens: s.length, tokens: u.tokens + erbij / waarde<number>('TEKENS_PER_TOKEN', mdl) }, mdl)) return door('geen-winst', { tekens: s.length, tokens: u.tokens, erbij })
     const b = (await $.fs.read(u.paginas[0] as string, { as: 'bytes' })) as { base64: string }
     reden('beeld', s.length)
-    await tel($, (s.length / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS + erbij / TEKENS_PER_TOKEN) * 2.05, 'beeld-tel', 'beeld-uitvoer')
+    await tel($, (s.length / waarde<number>('TEKENS_PER_TOKEN', mdl)) * 2.05, (u.tokens + waarde<number>('KOP_TOKENS', mdl) + erbij / waarde<number>('TEKENS_PER_TOKEN', mdl)) * 2.05, 'beeld-tel', 'beeld-uitvoer')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(padSleutel(pad))
     await beeldLog($, {
@@ -2731,7 +2763,7 @@ const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javasc
       regels: u.regels,
       tekens: s.length,
       tokens: u.tokens,
-      tekst: Math.ceil(s.length / TEKENS_PER_TOKEN),
+      tekst: Math.ceil(s.length / waarde<number>('TEKENS_PER_TOKEN', mdl)),
       paginas: 1,
       kolommen: u.kolommen,
       volgende: 0,
@@ -3230,7 +3262,7 @@ export const register: Register = on => {
       const blok = r.blocks.find(b => b.name === 'claudeMd')
       if (!blok) return r
       const chat = (await chatId($).catch(() => '')).slice(0, 8) || 'chat'
-      const { tekst, schrijf } = indexUit(blok.text, r.instructionFiles ?? [], n => `${m.replaceAll('\\', '/')}/LeanMap/geheugen/index-${chat}-${n}.txt`)
+      const { tekst, schrijf } = indexUit(blok.text, r.instructionFiles ?? [], n => `${m.replaceAll('\\', '/')}/LeanMap/geheugen/index-${chat}-${n}.txt`, hoofdModelNu)
       if (schrijf.length === 0) return r
       for (const [pad, inhoud] of schrijf) await $.fs.write(pad, inhoud)
       const van = blok.text.length
@@ -3250,7 +3282,7 @@ export const register: Register = on => {
     if (t === null || e.origin.kind !== 'engine' || t.length < 1000 || !['skill_listing', 'deferred_tools_delta', 'mcp_instructions_delta', 'invoked_skills'].includes(e.type) || (await uitVoor($, 'begin'))) return r
     const plek = `${(await map($)).replaceAll('\\', '/')}/LeanMap/begin`
     let n = t
-    if (e.type === 'skill_listing') n = e.agentId ? kortSkills(t, 100, 0) : kortSkills(t, 220, 320)
+    if (e.type === 'skill_listing') n = e.agentId ? kortSkills(t, waarde<number>('KORT_SKILLS_AGENT_MAX'), waarde<number>('KORT_SKILLS_AGENT_WACHT')) : kortSkills(t, waarde<number>('KORT_SKILLS_MAX'), waarde<number>('KORT_SKILLS_WACHT'))
     else if (e.type === 'deferred_tools_delta') n = kortNamen(t)
     else {
       const pad = (naam: string) => `${plek}/${e.type === 'invoked_skills' ? 'skill-' : ''}${schoonNaam(naam)}.txt`
@@ -3582,8 +3614,8 @@ export const register: Register = on => {
           return { result: { ...o, stdout: zin, stderr: '' }, ...(ran.context ? { context: ran.context } : {}) }
         }
       }
-      if (typeof s !== 'string' || s.length < 1500 || o.isImage || o.backgroundTaskId || ('persistedOutputPath' in o && o.persistedOutputPath)) {
-        reden(lang < 1500 ? 'klein' : 'bewaard', lang)
+      if (typeof s !== 'string' || s.length < waarde<number>('KLEIN_UITVOER') || o.isImage || o.backgroundTaskId || ('persistedOutputPath' in o && o.persistedOutputPath)) {
+        reden(lang < waarde<number>('KLEIN_UITVOER') ? 'klein' : 'bewaard', lang)
 
         return ran
       }
@@ -3595,7 +3627,7 @@ export const register: Register = on => {
         const beeld = await uitvoerBeeld($, e, o, s, pad, lezen).catch(() => null)
         if (beeld) return { result: beeld, ...(ran.context ? { context: ran.context } : {}) } as never
         reden(lezen ? 'lezen' : 'middel', lang)
-        if (!lezen || s.length <= GRENS || tip) return ran
+        if (!lezen || s.length <= waarde<number>('GRENS') || tip) return ran
         tip = true
         const tipZin = 'Long output. Next time cheaper: the map (kaart) of that file first, then only the parts you need.'
         void logRegel($, promptRegel(e.agentId, 'tip-uitvoer', tipZin.length))
@@ -3637,7 +3669,7 @@ export const register: Register = on => {
         const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
         const nu = Math.floor(await $.clock.now())
         const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-tref-${nu}.txt`
-        const kort = zoekTekst(t, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT)
+        const kort = zoekTekst(t, pad, waarde<number>(waarde<boolean>('PLAK_VROEG', hoofdModelNu) ? 'PLAK_MIN' : 'PLAK_MIN_GROOT'))
         if (kort === null || kort.length > t.length * 0.6) return ran
         await $.fs.write(pad, t)
         beeldLog($, { k: 'tref', ...padMerk(pad), tekens: t.length, over: kort.length })
@@ -3659,7 +3691,7 @@ export const register: Register = on => {
         const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
         const nu = Math.floor(await $.clock.now())
         const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-zoek-${nu}.txt`
-        const kort = webTekst(t, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT, 'WebSearch', exacteLijst(t, true))
+        const kort = webTekst(t, pad, waarde<number>(waarde<boolean>('PLAK_VROEG', hoofdModelNu) ? 'PLAK_MIN' : 'PLAK_MIN_GROOT'), 'WebSearch', exacteLijst(t, true))
         if (kort === null || kort.length > t.length * 0.6) return ran
         await $.fs.write(pad, t)
         beeldLog($, { k: 'zoek', ...padMerk(pad), tekens: t.length, over: kort.length })
@@ -3677,7 +3709,7 @@ export const register: Register = on => {
         const m = `${(await map($)).replaceAll('\\', '/')}/LeanMap/plak`
         const nu = Math.floor(await $.clock.now())
         const pad = `${m}/${(await chatId($).catch(() => '')) || 'chat'}-web-${nu}.txt`
-        const kort = webTekst(t, pad, /fable/.test(hoofdModelNu) ? PLAK_MIN : PLAK_MIN_GROOT, 'WebFetch', exacteLijst(t, true))
+        const kort = webTekst(t, pad, waarde<number>(waarde<boolean>('PLAK_VROEG', hoofdModelNu) ? 'PLAK_MIN' : 'PLAK_MIN_GROOT'), 'WebFetch', exacteLijst(t, true))
         if (kort === null || kort.length > t.length * 0.6) return ran
         await $.fs.write(pad, t)
         beeldLog($, { k: 'web', ...padMerk(pad), tekens: t.length, over: kort.length })
@@ -3687,7 +3719,7 @@ export const register: Register = on => {
       if (!tool.startsWith('mcp__') || tool.startsWith('mcp__tokensaver-ai__') || (beeldMeerNu ? MCP_DOET : MCP_LETTERLIJK).test(tool.replace(/^mcp__.*?__/, ''))) return ran
       const r = ran as { deny?: string; isError?: boolean; text?: unknown; content?: unknown; context?: readonly string[] }
       const s = typeof r.text === 'string' ? r.text : ''
-      if (r.deny !== undefined || r.isError || r.content !== undefined || s.length < 1500 || /data:image\/|\[image\]/i.test(s.slice(0, 2000)) || (await lees($))) return ran
+      if (r.deny !== undefined || r.isError || r.content !== undefined || s.length < waarde<number>('KLEIN_UITVOER') || /data:image\/|\[image\]/i.test(s.slice(0, 2000)) || (await lees($))) return ran
       const i = e as unknown as { agentId?: string; tool_use_id?: string }
       const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40)
       if (!naam) return ran
@@ -3734,9 +3766,9 @@ export const register: Register = on => {
     const tekst = await $.fs.read(pad).catch(() => null)
     if (typeof tekst !== 'string') return door()
     const totaal = tekst.split('\n').length
-    if (tekst.length < MIN_TEKENS) return door('klein', { regels: totaal, tekens: tekst.length })
+    if (tekst.length < waarde<number>('MIN_TEKENS', modelVan(i.agentId))) return door('klein', { regels: totaal, tekens: tekst.length })
     // a misread word shows in a language the model knows well and not in another one: that text stays text
-    if (!GEHEUGEN.test(pad) && !bekendeTaal(tekst, pad)) return door('taal', { regels: totaal, tekens: tekst.length })
+    if (!GEHEUGEN.test(pad) && !bekendeTaal(tekst, pad, modelVan(i.agentId))) return door('taal', { regels: totaal, tekens: tekst.length })
     if (tekenend >= 2) return door('druk', { regels: totaal })
     const isHulp = i.agentId !== undefined
     const stand = beeldStand(hoofdModelNu, isHulp, hulpModel.get(i.agentId ?? ''))
@@ -3744,19 +3776,19 @@ export const register: Register = on => {
     tekenend++
     const r = await $.process.run(
       [...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(totaal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, i.tool_use_id.replace(/[^\w-]/g, '').slice(-40)],
-      { timeoutMs: 30_000 },
+      { timeoutMs: 30_000, env: beeldEnv(modelVan(i.agentId)) },
     ).finally(() => {
       tekenend--
     })
     const ms = (await $.clock.now().catch(() => 0)) - start
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
-    if (!u) return door(r.exitCode === GEEN_GLYPHS ? 'tekens' : 'fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
+    if (!u) return door(r.exitCode === waarde<number>('GEEN_GLYPHS', modelVan(i.agentId)) ? 'tekens' : 'fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0) return door('past-niet', { regels: totaal, stand, ms })
     // numbers and codes are what a misread breaks unseen (17 December 2026: Verdana 8 gave 3 of 69 exact answers wrong, all digits),
     // so they come along as text, per line; what that costs counts in whether the images pay and in the saving
-    const lijst = GEHEUGEN.test(pad) ? '' : cijferLijst(tekst)
-    const erbij = lijst.length / TEKENS_PER_TOKEN
-    if (!loontBeeld({ tekens: u.tekens, tokens: u.tokens + erbij })) return door('geen-winst', { regels: u.regels, tekens: u.tekens, tokens: u.tokens, erbij: Math.ceil(erbij), stand, ms })
+    const lijst = GEHEUGEN.test(pad) ? '' : cijferLijst(tekst, 1, true, modelVan(i.agentId))
+    const erbij = lijst.length / waarde<number>('TEKENS_PER_TOKEN', modelVan(i.agentId))
+    if (!loontBeeld({ tekens: u.tekens, tokens: u.tokens + erbij }, modelVan(i.agentId))) return door('geen-winst', { regels: u.regels, tekens: u.tekens, tokens: u.tokens, erbij: Math.ceil(erbij), stand, ms })
     const kop = DWING_KOP(beeldKop(pad, 1, u)) + (lijst ? `\nEverything in this file that has a digit in it, exactly, as <line>: <values>, with the words around it where a line has more than one (… marks words left out). The image shows the number of these lines in blue at the end of a row, where the row has room. Take numbers from here, never from the image. A name without a digit is not in this list: read it from the image.\n${lijst}` : '')
     const beelden: { type: string; [veld: string]: unknown }[] = []
     for (const p of u.paginas) {
@@ -3764,7 +3796,7 @@ export const register: Register = on => {
       beelden.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.base64 } })
     }
     reden('beeld', u.tekens)
-    await telBeeld($, k, (u.tekens / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS + erbij) * 2.05, 'beeld-lees')
+    await telBeeld($, k, (u.tekens / waarde<number>('TEKENS_PER_TOKEN', modelVan(i.agentId))) * 2.05, (u.tokens + waarde<number>('KOP_TOKENS', modelVan(i.agentId)) + erbij) * 2.05, 'beeld-lees')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(k)
     await beeldLog($, {
@@ -3779,7 +3811,7 @@ export const register: Register = on => {
       tekens: u.tekens,
       tokens: u.tokens,
       erbij: Math.ceil(erbij),
-      tekst: Math.ceil(u.tekens / TEKENS_PER_TOKEN),
+      tekst: Math.ceil(u.tekens / waarde<number>('TEKENS_PER_TOKEN', modelVan(i.agentId))),
       paginas: u.paginas.length,
       kolommen: u.kolommen,
       volgende: 0,
@@ -3808,7 +3840,7 @@ export const register: Register = on => {
     const naam = String(i.tool_use_id ?? '').replace(/[^\w-]/g, '').slice(-40) || `t${start}`
     const r = await $.process.run(
       [...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, i.path, String(eerste), String(aantal), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, naam],
-      { timeoutMs: 30_000 },
+      { timeoutMs: 30_000, env: beeldEnv(modelVan(i.agentId)) },
     )
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
     const ms = (await $.clock.now().catch(() => 0)) - start
@@ -3825,7 +3857,7 @@ export const register: Register = on => {
     }
     reden('beeld', u.tekens)
     // counted: what the text had cost (at the measured 2.05 characters a token) against the image's price; and the file waits for a Read before a change
-    await telBeeld($, padSleutel(i.path), (u.tekens / TEKENS_PER_TOKEN) * 2.05, (u.tokens + KOP_TOKENS) * 2.05, 'beeld-tool')
+    await telBeeld($, padSleutel(i.path), (u.tekens / waarde<number>('TEKENS_PER_TOKEN', modelVan(i.agentId))) * 2.05, (u.tokens + waarde<number>('KOP_TOKENS', modelVan(i.agentId))) * 2.05, 'beeld-tool')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(padSleutel(i.path))
     await beeldLog($, {
@@ -3838,7 +3870,7 @@ export const register: Register = on => {
       regels: u.regels,
       tekens: u.tekens,
       tokens: u.tokens,
-      tekst: Math.ceil(u.tekens / TEKENS_PER_TOKEN),
+      tekst: Math.ceil(u.tekens / waarde<number>('TEKENS_PER_TOKEN', modelVan(i.agentId))),
       paginas: u.paginas.length,
       kolommen: u.kolommen,
       volgende: u.volgende,
@@ -3886,7 +3918,7 @@ export const register: Register = on => {
     const m = (await map($)).replaceAll('\\', '/')
     const pad = `${m}/LeanMap/keten-${naam}.txt`
     await $.fs.write(pad, samen)
-    const r = await $.process.run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(regels), 'dicht', `${m}/LeanMap/beeld-uit`, `keten-${naam}`], { timeoutMs: 60_000 })
+    const r = await $.process.run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, pad, '1', String(regels), 'dicht', `${m}/LeanMap/beeld-uit`, `keten-${naam}`], { timeoutMs: 60_000, env: beeldEnv(hoofdModelNu) })
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
     const ms = (await $.clock.now().catch(() => 0)) - start
     const isToetsen = i.toetsen === true
@@ -3898,18 +3930,18 @@ export const register: Register = on => {
       return { deny: `No image could be made (${(r.stderr || r.stdout).trim().slice(-200) || 'python or Pillow missing'}). Read ${pad} with Read.` }
     }
     const lijstTekst = isToetsen ? '' : letterlijk(samen)
-    const tekstTokens = Math.ceil(samen.length / TEKENS_PER_TOKEN)
+    const tekstTokens = Math.ceil(samen.length / waarde<number>('TEKENS_PER_TOKEN', hoofdModelNu))
     const kopTekst =
       `${beeldKop(pad, 1, u)} ${lijst.length} solution${lijst.length > 1 ? 's' : ''}${uniek.length < lijst.length ? ` (${uniek.length} different; equal ones shown once)` : ''}, each under a header "===== OPLOSSING n: naam =====".` +
       (isToetsen ? ' Tests check the work: small misreadings are caught there.' : ' No tests: the exact numbers, strings and signs per line of the image follow as text; trust those over the image.') +
       ' Afterwards report with keten_uitslag.'
     // The image counts as a saving, like beeld: per unique solution, in the same counter and action 'keten'. Only with absolute paths
     // (a Read takes a part back by its path) and while the remembered list stays small; otherwise nothing is counted.
-    const telling = ketenTelling(uniek, u.tokens, kopTekst.length, lijstTekst ? ('Exact, per line:\n' + lijstTekst).length : 0, u.volgende)
+    const telling = ketenTelling(uniek, u.tokens, kopTekst.length, lijstTekst ? ('Exact, per line:\n' + lijstTekst).length : 0, u.volgende, hoofdModelNu)
     const boekt = uniek.map((x, i) => ({ x, d: telling[i] })).filter(b => b.d !== undefined && b.d.voor > 0)
     const beslag = boekt.reduce((n, b) => n + 2 + b.x.gelijk.length, 0)
     const absoluut = lijst.every(o => /^(?:[A-Za-z]:)?[\\/]/.test(o.pad))
-    const teltMee = absoluut && ketenBron.length + beslag <= 2000 ? boekt : []
+    const teltMee = absoluut && ketenBron.length + beslag <= waarde<number>('KETEN_BRON_MAX') ? boekt : []
     const draad = draadNaam((e as unknown as { agentId?: string }).agentId)
     let geteld = 0
     let telVoor = 0
@@ -3936,7 +3968,7 @@ export const register: Register = on => {
       tekst: tekstTokens,
       tokens: u.tokens,
       lijst: lijstTekst.length,
-      lijstTokens: Math.ceil(lijstTekst.length / TEKENS_PER_TOKEN),
+      lijstTokens: Math.ceil(lijstTekst.length / waarde<number>('TEKENS_PER_TOKEN', hoofdModelNu)),
       paginas: u.paginas.length,
       volgende: u.volgende,
       ms,
@@ -4063,6 +4095,7 @@ export const register: Register = on => {
       ),
       immediate: true,
     })
+    await leesTabel($).catch(() => undefined)
     beeldAanNu = await leesBeeld($)
     await zorgModel($).catch(() => undefined)
     pythonVinden = null
@@ -4264,6 +4297,7 @@ export const register: Register = on => {
     await leesTaal($).catch(() => undefined)
     const nu = await leesVers($)
 
+    await leesTabel($).catch(() => undefined)
     beeldAanNu = await leesBeeld($)
     await zorgModel($).catch(() => undefined)
     const e = nu ? e0 : await plak($, e0).catch(() => e0)
@@ -4440,7 +4474,8 @@ export const register: Register = on => {
     const wachtKeten = !!ketenNu && !ketenZin(ketenNu, tekstenNu)
     const wachtToernooi = isToernooi && typeof tekstenNu?.toernooi !== 'string'
     const vs = p.tab === 'instellingen' ? await vensterStand($).catch(() => null) : null
-    const nu = { hulpmodel: grensNu as '' | 'opus' | 'sonnet', hulpdenken: denkNu as '' | 'medium' | 'low' }
+    const tabel = p.tab === 'instellingen' ? await tabelPaneel($) : { prog: '', model: '', tekst: '' }
+    const nu ={ hulpmodel: grensNu as '' | 'opus' | 'sonnet', hulpdenken: denkNu as '' | 'medium' | 'low' }
     await meter.stap('schakelaars')
     const boekNu = voegSamen(await leesBoek($), teller)
     const x = beeld(boekNu, await vandaag($))
@@ -4757,10 +4792,74 @@ export const register: Register = on => {
       </Box>
     )
 
+    // Geavanceerd: every setting of the table, with its value for this program and model. A value is written as an own rule for them
+    // (the same write as the other settings, then the table is read again); 'Terug naar standaard' takes the setting's key out of it.
+    const tabelZegt = (v: unknown) => (typeof v === 'boolean' ? tr(v ? 'aan' : 'uit', v ? 'on' : 'off') : typeof v === 'number' && taalNu !== 'en' ? String(v).replace('.', ',') : String(v))
+    const tabelSchrijf = async (sleutel: string, nieuw: Waarde | null) => {
+      const { prog, model, tekst } = tabel
+      if (!model) return $.ui.toast(tr('Er is nog geen model bekend: stuur eerst een bericht.', 'No model is known yet: send a message first.'))
+      if (nieuw === null) {
+        const zonder = wisEigen(sleutel, prog, model, tekst)
+        if (zonder === tekst) return
+        await schrijf('tabel.json', zonder)
+      } else {
+        if (waardeFout(sleutel, nieuw) !== null) return $.ui.toast(tr('Niet opgeslagen: die waarde mag niet.', 'Not saved: that value is not allowed.'))
+        const eigen = leesEigen(tekst).find(r => r.programma === prog && r.model === model.toLowerCase())
+        await schrijf('tabel.json', zetEigen({ programma: prog, model, waarden: { ...(eigen?.waarden ?? {}), [sleutel]: nieuw } }, tekst))
+      }
+      await leesTabel($).catch(() => undefined)
+    }
+    const tabelRij = (sleutel: string) => {
+      const s = instellingen()[sleutel]
+      const nu = berekenMet(sleutel, tabel.model, tabel.prog, [regelsIngebouwd, leesEigen(tabel.tekst)])
+      const standaard = berekenMet(sleutel, tabel.model, tabel.prog, [regelsIngebouwd])
+      const knoppen =
+        s.soort === 'aan' ? (
+          [
+            <Button key={`${sleutel}-aan`} {...optie(nu === true, tr('aan', 'on'))} onPress={() => tabelSchrijf(sleutel, true)} />,
+            <Button key={`${sleutel}-uit`} {...optie(nu === false, tr('uit', 'off'))} onPress={() => tabelSchrijf(sleutel, false)} />,
+          ]
+        ) : s.soort === 'keuze' ? (
+          (s.keuzes ?? []).map(w => <Button key={`${sleutel}-${w}`} {...optie(nu === w, w)} onPress={() => tabelSchrijf(sleutel, w)} />)
+        ) : Input ? (
+          <Input
+            key={`${sleutel}-veld`}
+            label={tr('Nieuwe waarde:', 'New value:')}
+            placeholder={tabelZegt(nu)}
+            submitLabel={tr('zet', 'set')}
+            onSubmit={async (value: string) => {
+              const t = value.trim()
+              if (t === '') return
+              await tabelSchrijf(sleutel, s.soort === 'getal' ? Number(t.replace(',', '.')) : t)
+            }}
+          />
+        ) : s.soort === 'getal' ? (
+          [
+            <Button key={`${sleutel}-min`} label="−10%" onPress={() => tabelSchrijf(sleutel, Number((Number(nu) * 0.9).toPrecision(6)))} />,
+            <Button key={`${sleutel}-plus`} label="+10%" onPress={() => tabelSchrijf(sleutel, Number((Number(nu) * 1.1).toPrecision(6)))} />,
+          ]
+        ) : null
+      return (
+        <Box key={`adv-${sleutel}`} flexDirection="column" marginTop={1}>
+          <Text bold>{sleutel}</Text>
+          <Text dimColor>{tr(s.uitlegNl ?? s.uitleg, s.uitleg)}</Text>
+          <Text>
+            {tr('Nu', 'Now')}: {tabelZegt(nu)}
+            {nu !== standaard ? tr(`; standaard ${tabelZegt(standaard)}`, `; default ${tabelZegt(standaard)}`) : ''}
+          </Text>
+          <Box columnGap={1} flexWrap="wrap">
+            {knoppen}
+            <Button key={`${sleutel}-standaard`} plain dimColor label={tr('Terug naar standaard', 'Back to default')} onPress={() => tabelSchrijf(sleutel, null)} />
+          </Box>
+        </Box>
+      )
+    }
+
     if (p.tab === 'instellingen')
       return (
         <Box flexDirection="column">
           {kop}
+          <Text>{tr(`Je werkt met ${tabel.prog} en ${tabel.model || 'nog geen model'}.`, `You work with ${tabel.prog} and ${tabel.model || 'no model yet'}.`)}</Text>
           <Text dimColor>
             {tr(
               `Gratis: model en denkniveau van hulpagents, dit paneel en de tellers. Met tegoed: de tokensaver-techniek (kaart, ingekorte uitvoer, korter begin, zuinige browser, beeld, warmhouden, uit handen geven, een controle per bouw); ${Math.round(AANDEEL * 100)}% van wat die aantoonbaar bespaart.`,
@@ -5157,6 +5256,26 @@ export const register: Register = on => {
             </Box>,
             <Text dimColor>{tr('Laag gaf bij korte taken 37% minder uitvoer dan hoog, met dezelfde antwoorden. Zwaar werk is niet getest.', 'On short tasks low gave 37% less output than high, with the same answers. Heavy work was not tested.')}</Text>,
             'denk',
+          )}
+          {kaartje(
+            tr('Geavanceerd', 'Advanced'),
+            <Text dimColor>
+              {tr(
+                'Alle instellingen van de tabel voor dit programma en model. Een wijziging geldt alleen hier; "Terug naar standaard" haalt haar weg.',
+                'All settings of the table for this program and model. A change applies here only; "Back to default" removes it.',
+              )}
+            </Text>,
+            <Box flexDirection="column">
+              {[...new Set(Object.values(instellingen()).map(s => s.groep))].map(g => (
+                <Box key={`adv-groep-${g}`} flexDirection="column">
+                  {groep(({ beeld: tr('Beeld', 'Image'), uitvoer: tr('Uitvoer', 'Output'), samenvatting: tr('Samenvatting', 'Summary'), keten: tr('Keten', 'Chain'), warmhouden: tr('Warmhouden', 'Keep warm'), kaart: tr('Kaart', 'Map'), model: tr('Model', 'Model') } as Record<string, string>)[g] ?? g)}
+                  {Object.keys(instellingen())
+                    .filter(k => instellingen()[k].groep === g)
+                    .map(k => tabelRij(k))}
+                </Box>
+              ))}
+            </Box>,
+            'geavanceerd',
           )}
         </Box>
       )
@@ -5775,7 +5894,7 @@ export const register: Register = on => {
               await update($, paneel, q => ({ ...q, bezig: true, advies: null, melding: '' }))
               let advies = null
               try {
-                const r = await $.model.complete({ model: 'sonnet', prompt: vraag(x, nu, { model: sb.week.schatting[GESCHAT_MODEL] ?? 0, denk: sb.week.schatting[GESCHAT] ?? 0 }),maxTokens: 600, timeoutMs: 40000 })
+                const r = await $.model.complete({ model: waarde<string>('ADVIES_MODEL'), prompt: vraag(x, nu, { model: sb.week.schatting[GESCHAT_MODEL] ?? 0, denk: sb.week.schatting[GESCHAT] ?? 0 }),maxTokens: 600, timeoutMs: 40000 })
                 if (r.isAnswered) {
                   const usd = r.usage && r.model ? kosten(volNaam(r.model), { model: volNaam(r.model), ...r.usage }) : null
                   await logRegel($, { k: 'eigen', wat: 'advies', m: logSoort(r.model), ...tokensVan(r.usage), usd: usd === null ? null : r6(usd) })

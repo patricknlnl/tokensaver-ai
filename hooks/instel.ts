@@ -3,6 +3,7 @@
 import { dollar, prijs } from './geld'
 import type { Verbruik } from './geld'
 import { t } from './taal'
+import { waarde } from './tabel'
 
 /** Tokens and dollars of one model on one day, main chat ('hoofd') or subagents ('hulp'). */
 // `s1` is the part of `schrijf` written for one hour (twice the input price, the rest 1.25 times). `uitUsd` is the output's share of `usd`,
@@ -95,9 +96,8 @@ export type Beeld = {
   alsLaag: number
 }
 // Measured on 4 kinds of short tasks on Sonnet (2 Dec 2026): thinking level low against high gave 37% fewer output tokens.
-export const MINDER_UITVOER_LAAG = 0.37
-const TRAP: Record<string, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4, mythos: 4 }
-const rang = (model: string) => TRAP[/haiku|sonnet|opus|fable|mythos/.exec(model)?.[0] ?? ''] ?? 0
+export const MINDER_UITVOER_LAAG = waarde<number>('MINDER_UITVOER_LAAG')
+const rang = (model: string) => waarde<number>('RANG', model)
 const GOEDKOPER: Record<string, string> = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' }
 export const beeld = (b: Boek, vandaag: string, dagen = 7): Beeld => {
   const lijst = Object.keys(b.dag)

@@ -3,16 +3,17 @@
 // writing it) and starts the hour again. Only where the hour is known from what the API reported, and never once it has lapsed.
 import { prijs } from './geld'
 import type { Verbruik } from './geld'
+import { waarde } from './tabel'
 
-export const TTL_MS = 3_600_000
-export const MARGE_MS = 5 * 60_000
-export const TTL5_MS = 300_000
-export const MARGE5_MS = 45_000
+export const TTL_MS = waarde<number>('TTL_MS')
+export const MARGE_MS = waarde<number>('MARGE_MS')
+export const TTL5_MS = waarde<number>('TTL5_MS')
+export const MARGE5_MS = waarde<number>('MARGE5_MS')
 /** Under this many tokens writing the chat again costs too little to bother. */
-export const MIN_CTX = 30_000
+export const MIN_CTX = waarde<number>('MIN_CTX')
 export type Laatste = { at: number; ctx: number; model: string; isUur: boolean }
 /** The most reads in one pause. Sixteen keep a chat warm for over fifteen hours, and at every list price cost less than writing it once. */
-export const WARM_MEEST = 16
+export const WARM_MEEST = waarde<number>('WARM_MEEST')
 /** LeanMap/warmhouden: how many times per pause, 0 (off) to WARM_MEEST. */
 export const leesMax = (t: string) => {
   const n = Number(t.trim())
@@ -49,7 +50,7 @@ export const waaromNiet = (l: Laatste | null, nu: number, gedaan: number, max: n
   if (d === null) return 'geen-uur'
   if (gedaan >= max) return 'max'
   if (l.ctx < MIN_CTX) return 'klein'
-  const laat = d === TTL_MS ? 30_000 : 10_000
+  const laat = d === TTL_MS ? waarde<number>('LAAT_UUR_MS') : waarde<number>('LAAT_5M_MS')
   if (nu - l.at >= d - laat) return 'te-laat'
   const vroeg = d === TTL_MS ? 2 * MARGE_MS : 2 * MARGE5_MS
 

@@ -4,8 +4,10 @@
 // and says so, the subagent runs it again, and that request of its own renews the cache at the read price.
 // Only a command that does nothing but wait and look: stopping it halfway loses nothing.
 
+import { waarde } from './tabel'
+
 /** Seconds a wait may last: the cache counts from the start of the request before it, so well under 300. */
-export const WACHT_SEC = 230
+export const WACHT_SEC = waarde<number>('WACHT_SEC')
 const KIJKEN = new Set(['sleep', 'grep', 'test', '[', '[[', 'cat', 'tail', 'head', 'echo', 'ls', 'date', 'true', 'false', 'done', 'fi', 'wc', 'break', ':'])
 const VOORAF = /^(?:timeout\s+\d+[smh]?|bash\s+-c|sh\s+-c|until|while|if|elif|!)\s+/
 /** True for a command that only waits and looks: a sleep in it, and every part of it a sleep, a test or a read of a file. */
@@ -29,4 +31,4 @@ export const isWachten = (opdracht: string) => {
 export const WACHT_NOOT = `[tokensaver.ai: still waiting after ${WACHT_SEC} s. The wait was cut so your prompt cache stays valid - run the same command again to keep waiting.]`
 /** The same command, stopped after WACHT_SEC seconds with a note; any other way it ends, it ends as it would have. */
 export const inStukken = (opdracht: string) =>
-  `timeout ${WACHT_SEC} bash -c '${opdracht.replace(/'/g, `'\\''`)}' || { r=$?; if [ $r -eq 124 ]; then echo "${WACHT_NOOT}"; else exit $r; fi; }`
+  `timeout ${waarde<number>('WACHT_SEC')} bash -c '${opdracht.replace(/'/g, `'\\''`)}' || { r=$?; if [ $r -eq 124 ]; then echo "${WACHT_NOOT}"; else exit $r; fi; }`

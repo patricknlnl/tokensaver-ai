@@ -1,5 +1,6 @@
 // What the saved tokens are worth in dollars, per answered request, so the amount can be checked afterwards.
 import { taal } from './taal'
+import { waarde } from './tabel'
 
 // Official price list platform.claude.com/docs/en/about-claude/pricing (1 Dec 2026), dollars per million tokens: input, cache read, output.
 const PRIJS: Record<string, readonly [number, number, number]> = {
@@ -85,7 +86,7 @@ export const isUur = (u: Verbruik, draad: string) =>
 export const isKoud = (u: Verbruik) => {
   const ctx = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
 
-  return ctx > 20_000 && u.cache_creation_input_tokens > ctx / 2 && u.cache_read_input_tokens < ctx / 4
+  return ctx > waarde<number>('KOUD_CTX') && u.cache_creation_input_tokens > ctx / 2 && u.cache_read_input_tokens < ctx / 4
 }
 
 // One answered request of one loop. `nuIn` and `nuUit` are this chat's counters now (without the saver minus with it).
@@ -136,7 +137,7 @@ export const narekenen = (g: Geld): number =>
   }, 0)
 
 // How dear a model is, by its name or alias: 4 Fable and Mythos, 3 Opus, 2 Sonnet, 1 Haiku; 0 when unknown.
-export const trap = (model: string) => (/fable|mythos/.test(model) ? 4 : /opus/.test(model) ? 3 : /sonnet/.test(model) ? 2 : /haiku/.test(model) ? 1 : 0)
+export const trap = (model: string) => waarde<number>('RANG', model)
 const ALIAS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }
 export const volNaam = (model: string) => (model.startsWith('claude-') ? model : (ALIAS[model] ?? `claude-${model}`))
 

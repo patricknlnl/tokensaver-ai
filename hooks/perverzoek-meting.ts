@@ -4,6 +4,7 @@
 // The panel's reader is hooks/perverzoek.ts; this file only makes the measurement.
 import type { EngineInterface } from 'claude-code'
 import { type Bestand, bestanden, prijs, regels } from './terugkijk'
+import { waarde } from './tabel'
 
 type Vier = { in: number; schrijf: number; lees: number; uit: number }
 type Leeg = { verzoeken: number; usd: number; context: number; hulp: { verzoeken: number; usd: number }; deel: Vier; tok: Vier; soort: Record<string, { verzoeken: number; usd: number }> }
@@ -14,7 +15,7 @@ const vier = (): Vier => ({ in: 0, schrijf: 0, lees: 0, uit: 0 })
 const leeg = (): Leeg => ({ verzoeken: 0, usd: 0, context: 0, hulp: { verzoeken: 0, usd: 0 }, deel: vier(), tok: vier(), soort: {} })
 const getal = (x: unknown): number => (typeof x === 'number' && x > 0 ? x : 0)
 export const nieuweSom = (): Som => ({ voor: leeg(), na: leeg() })
-export const familie = (m: string) => (/fable|mythos/.test(m) ? 'fable' : /opus/.test(m) ? 'opus' : /sonnet/.test(m) ? 'sonnet' : /haiku/.test(m) ? 'haiku' : '')
+export const familie = (m: string) => waarde<string>('FAMILIE', m)
 
 /** The period of the look-back: the start of the period before, the start since the plugin, and the end (ms). */
 export type Grens = { voorVan: number; sinds: number; tot: number }
@@ -59,11 +60,11 @@ export const telRegel = (som: Som, regel: string, { voorVan, sinds, tot }: Grens
 
 // --- Compacting earlier, looked back on ---
 /** Fewer automatic compactions than this for a model family in the period before: its threshold is not known, its chats not counted. */
-export const MIN_COMPACT = 20
+export const MIN_COMPACT = waarde<number>('MIN_COMPACT')
 /** Output of a compaction's own request, on the high side (the log book shows 5,000 to 11,500), so the saving is not overstated. */
-export const UIT_SAMENVATTING = 10_000
+export const UIT_SAMENVATTING = waarde<number>('UIT_SAMENVATTING')
 /** A compaction counts as caused by the plugin's window only well below the threshold before (near it, it would have come anyway). */
-export const ONDER = 0.9
+export const ONDER = waarde<number>('ONDER')
 
 type Gebeurtenis = { c: true; t: number; trigger: string; voor: number | null; model: string } | { c: false; t: number; model: string; u: Uur }
 type Uur = { i: number; l: number; s: number; e1h: number; e5m: number }
@@ -103,12 +104,12 @@ export const lusRegel = (lus: Lus, regel: string, { voorVan, sinds, tot }: Grens
 export const drempels = (voorCompact: Record<string, number[]>): Record<string, number> =>
   Object.fromEntries(
     Object.entries(voorCompact)
-      .filter(([f, a]) => f && a.length >= MIN_COMPACT)
+      .filter(([f, a]) => f && a.length >= waarde<number>('MIN_COMPACT'))
       .map(([f, a]) => [f, [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)]]),
   )
 
 // mirrors hooks/venster.ts: a request read cold (its context mostly written again), and what a request's input cost
-const isKoud = (u: Uur) => { const ctx = u.i + u.l + u.s; return ctx > 20_000 && u.s > ctx / 2 && u.l < ctx / 4 }
+const isKoud = (u: Uur) => { const ctx = u.i + u.l + u.s; return ctx > waarde<number>('KOUD_CTX') && u.s > ctx / 2 && u.l < ctx / 4 }
 const inKost = (u: Uur, p: number[], uur: boolean) => {
   const een = Math.min(u.s, u.e1h)
   const schrijf = een || u.e5m ? (een * 2 + (u.s - een) * 1.25) * p[0] : u.s * p[0] * (uur ? 2 : 1.25)
@@ -120,7 +121,7 @@ const inKost = (u: Uur, p: number[], uur: boolean) => {
  * the shadow of hooks/venster.ts (vensterStap, vensterCompact). A compaction well below that threshold is the window's; from there
  * the shadow keeps the larger context until it reaches the threshold itself, and the window's compaction is taken off at its cost.
  */
-export const vensterTerug = (lussen: { isHulp: boolean; ev: Gebeurtenis[] }[], drempel: Record<string, number>, { onder = ONDER, uitSamenvatting = UIT_SAMENVATTING } = {}) => {
+export const vensterTerug = (lussen: { isHulp: boolean; ev: Gebeurtenis[] }[], drempel: Record<string, number>, { onder = waarde<number>('ONDER'), uitSamenvatting = waarde<number>('UIT_SAMENVATTING') } = {}) => {
   const uit = { usd: 0, compacties: 0, verzoeken: 0 }
   for (const { isHulp, ev } of lussen) {
     type Shadow = { s: number; vorige?: number; basis?: number; kost: number; na?: boolean } | null
@@ -207,7 +208,7 @@ export async function leesAlles($: EngineInterface, bestandenLijst: Bestand[], g
 export async function perVerzoek($: EngineInterface, { sinds: sindsDag, dagen: dagenIn, projecten, uit, stuk }: { sinds?: string; dagen?: number | string; projecten: string; uit: string; stuk?: number }) {
   const sinds = Date.parse(`${sindsDag}T00:00:00`)
   if (!Number.isFinite(sinds)) throw new Error('--sinds YYYY-MM-DD ontbreekt')
-  const dagen = Number(dagenIn) || 21
+  const dagen = Number(dagenIn) || waarde<number>('DAGEN_VERGELIJK')
   const grens: Grens = { voorVan: sinds - dagen * 864e5, sinds, tot: Date.now() }
   const { som, voorCompact, lussen } = await leesAlles($, await bestanden($, projecten), grens, stuk)
   // the local day, as --sinds was given

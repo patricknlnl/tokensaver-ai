@@ -5,6 +5,7 @@ import type { Abo, Tijdvak } from './spaar'
 import type { SchadePost } from './schade'
 import type { Beeld } from './instel'
 import { t } from './taal'
+import { waarde } from './tabel'
 
 const usd = (n: number) => dollar(n)
 /** After a pause that was kept warm: what it saved, with what the reads cost taken off. */
@@ -43,7 +44,7 @@ export const MIN_MODELADVIES = 5
 export const modelZin = (x: Pick<Beeld, 'dagen' | 'hoofdModel' | 'hoofdAlsOpus'>) => {
   if (!(x.hoofdAlsOpus >= MIN_MODELADVIES)) return ''
   const fable = Object.entries(x.hoofdModel)
-    .filter(([m]) => /fable/.test(m))
+    .filter(([m]) => waarde<boolean>('FABLE_BUDGET', m))
     .reduce((n, [, h]) => n + h.usd, 0)
 
   return t(

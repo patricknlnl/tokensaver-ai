@@ -1,9 +1,10 @@
 // The same output again. Measured over a week of chats (6 Dec 2026): 15% of all tool output over 800 characters was letter for
 // letter an output the chat already had since its last compaction (a status asked again, a file shown again that did not change).
 // Such an output is given as one short line instead; the whole text is kept in a file the line names.
+import { waarde } from './tabel'
 
 /** Shorter outputs are left alone: the line itself costs about 60 tokens. */
-export const MIN_HERHAAL = 800
+export const MIN_HERHAAL = waarde<number>('MIN_HERHAAL')
 
 /** A fingerprint of the output: two 32-bit FNV-1a hashes and the length. Only fingerprints are kept, never the text. */
 export const vingerafdruk = (s: string) => {
@@ -23,7 +24,7 @@ export type Gezien = Map<string, number>
 
 /** Is this output a repeat? Records it either way. */
 export const isHerhaling = (g: Gezien, stdout: string, stderr: string): boolean => {
-  if (stdout.length + stderr.length < MIN_HERHAAL) return false
+  if (stdout.length + stderr.length < waarde<number>('MIN_HERHAAL')) return false
   const v = vingerafdruk(`${stdout}\u0000${stderr}`)
   const n = g.get(v) ?? 0
   g.set(v, n + 1)

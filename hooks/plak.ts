@@ -1,35 +1,34 @@
 // A long message of the person (a pasted log, document or piece of code): its middle is kept as a file the model reads with Read,
 // which gives it back as images of the text (far fewer tokens). The start and the end of the message stay as text, because that is
 // where the question stands. The file holds the whole message exactly as typed, so any line can be read again as text.
+import { waarde } from './tabel'
 
 /** From this many characters a message is long enough to gain on Fable, where the images cost about a sixth of the text. Below it
- * the fixed cost (the note, the line with the images, one more request that reads the chat again) is more than what is saved. */
-export const PLAK_MIN = 8_000
+ * the fixed cost (the note, the line with the images, one more request that reads the chat again) is more than what is saved.
+ * The table's PLAK_MIN (Fable) and PLAK_MIN_GROOT (other models): read at the moment of use. */
+export const PLAK_MIN = waarde<number>('PLAK_MIN')
 /** On another model the images are larger (about half of the text): twice as long before it gains. */
-export const PLAK_MIN_GROOT = 16_000
-/** And from this many lines: 16 stay as text, and a few very long lines are not a text to lay out in columns. */
-export const PLAK_REGELS = 40
-/** The lines that stay as text at the start and at the end. */
-const RAND = 8
-/** When those lines are longer than this together, the message is not one with a short question around a long paste: left alone. */
-const RAND_TEKENS = 3_000
+export const PLAK_MIN_GROOT = waarde<number>('PLAK_MIN_GROOT')
 /** Files of pasted messages are kept this long. */
-export const PLAK_DAGEN = 14
+export const PLAK_DAGEN = waarde<number>('PLAK_DAGEN')
 
-/** The parts of a long message: the lines that stay and which lines (1-based, of the file) go; null when it stays as it is. */
-export const plakDelen = (tekst: string, min = PLAK_MIN): { kop: string; staart: string; van: number; tot: number; regels: number } | null => {
+/** The parts of a long message: the lines that stay and which lines (1-based, of the file) go; null when it stays as it is.
+ * From this many lines: the lines at the start and the end stay as text, and a few very long lines are not a text to lay out in columns. */
+export const plakDelen = (tekst: string, min = waarde<number>('PLAK_MIN')): { kop: string; staart: string; van: number; tot: number; regels: number } | null => {
   if (tekst.length < min) return null
   const r = tekst.split('\n')
-  if (r.length < PLAK_REGELS) return null
-  const kop = r.slice(0, RAND).join('\n')
-  const staart = r.slice(-RAND).join('\n')
-  if (kop.length + staart.length > RAND_TEKENS) return null
+  if (r.length < waarde<number>('PLAK_REGELS')) return null
+  const rand = waarde<number>('PLAK_RAND')
+  const kop = r.slice(0, rand).join('\n')
+  const staart = r.slice(-rand).join('\n')
+  // When those lines are longer than this together, the message is not one with a short question around a long paste: left alone.
+  if (kop.length + staart.length > waarde<number>('PLAK_RAND_TEKENS')) return null
 
-  return { kop, staart, van: RAND + 1, tot: r.length - RAND, regels: r.length }
+  return { kop, staart, van: rand + 1, tot: r.length - rand, regels: r.length }
 }
 
 /** The message as the model gets it: start, a note that names the file with the exact text, end. Null when it stays as it is. */
-export const plakTekst = (tekst: string, pad: string, min = PLAK_MIN): string | null => {
+export const plakTekst = (tekst: string, pad: string, min = waarde<number>('PLAK_MIN')): string | null => {
   const d = plakDelen(tekst, min)
   if (!d) return null
   const noot =
@@ -43,7 +42,7 @@ export const plakTekst = (tekst: string, pad: string, min = PLAK_MIN): string | 
 
 /** The final report of a subagent as the chat that waits for it gets it: start, a note that names the file with the exact text,
  * end. Null when it stays as it is. The same sizes as a pasted message: the same fixed cost stands against it. */
-export const verslagTekst = (tekst: string, pad: string, min = PLAK_MIN): string | null => {
+export const verslagTekst = (tekst: string, pad: string, min = waarde<number>('PLAK_MIN')): string | null => {
   const d = plakDelen(tekst, min)
   if (!d) return null
   const noot =
@@ -59,12 +58,12 @@ export const verslagTekst = (tekst: string, pad: string, min = PLAK_MIN): string
 export const isOudePlak = (naam: string, nuMs: number): boolean => {
   const m = /-(\d+)\.txt$/.exec(naam)
 
-  return !!m && nuMs - Number(m[1]) > PLAK_DAGEN * 86_400_000
+  return !!m && nuMs - Number(m[1]) > waarde<number>('PLAK_DAGEN') * 86_400_000
 }
 
 /** The text WebFetch gave, as the chat gets it: start, a note that names the file with the whole text, end. Null when it stays as
  * it is. The engine has no place for an image in a built-in tool's result, so the image comes by the Read of that file. */
-export const webTekst = (tekst: string, pad: string, min = PLAK_MIN, tool = 'WebFetch', exact = ''): string | null => {
+export const webTekst = (tekst: string, pad: string, min = waarde<number>('PLAK_MIN'), tool = 'WebFetch', exact = ''): string | null => {
   const d = plakDelen(tekst, min)
   if (!d) return null
   const noot =
@@ -90,7 +89,7 @@ export const trefLijst = (tekst: string): string => {
 
 /** Long hits of a search (Grep) as the chat gets them: start, a note that names the file with all hits and gives every file and line
  * number as exact text, end. Null when it stays as it is. */
-export const zoekTekst = (tekst: string, pad: string, min = PLAK_MIN): string | null => {
+export const zoekTekst = (tekst: string, pad: string, min = waarde<number>('PLAK_MIN')): string | null => {
   const d = plakDelen(tekst, min)
   if (!d) return null
   const lijst = trefLijst(tekst)
