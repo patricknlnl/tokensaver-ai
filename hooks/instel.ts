@@ -98,7 +98,7 @@ export type Beeld = {
 // Measured on 4 kinds of short tasks on Sonnet (2 Dec 2026): thinking level low against high gave 37% fewer output tokens.
 export const MINDER_UITVOER_LAAG = waarde<number>('MINDER_UITVOER_LAAG')
 const rang = (model: string) => waarde<number>('RANG', model)
-const GOEDKOPER: Record<string, string> = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' }
+const GOEDKOPER: Record<string, string> = { sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' }
 export const beeld = (b: Boek, vandaag: string, dagen = 7): Beeld => {
   const lijst = Object.keys(b.dag)
     .filter(d => d <= vandaag)
@@ -118,7 +118,7 @@ export const beeld = (b: Boek, vandaag: string, dagen = 7): Beeld => {
         h.n += p.n
         h.usd += p.usd
         if (rang(model) > 0 && rang(model) < 4) x.hoofdNietFable += Math.max(0, kosten('claude-fable-5-2', p.lees, p.schrijf, p.inn, p.uit, p.s1 ?? 0) - p.usd)
-        if (rang(model) === 4) x.hoofdAlsOpus += Math.max(0, p.usd - kosten('claude-opus-5-5', p.lees, p.schrijf, p.inn, p.uit, p.s1 ?? 0))
+        if (rang(model) === 4) x.hoofdAlsOpus += Math.max(0, p.usd - kosten('claude-opus-5-6', p.lees, p.schrijf, p.inn, p.uit, p.s1 ?? 0))
         continue
       }
       x.hulpUsd += p.usd

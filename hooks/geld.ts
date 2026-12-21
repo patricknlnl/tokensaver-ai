@@ -11,6 +11,7 @@ const PRIJS: Record<string, readonly [number, number, number]> = {
   'claude-fable-5': [10, 1, 50],
   'claude-mythos-5': [10, 1, 50],
   'claude-opus-5-5': [4, 0.2, 20],
+  'claude-opus-5-6': [4, 0.2, 20],
   'claude-opus-5': [5, 0.5, 25],
   'claude-opus-4-8': [5, 0.5, 25],
   'claude-opus-4-7': [5, 0.5, 25],
@@ -19,6 +20,7 @@ const PRIJS: Record<string, readonly [number, number, number]> = {
   // Opus 4, 4.0 and 4.1 (also claude-opus-4-20250514) are three times dearer than Opus 4.5 and later
   'claude-opus-4': [15, 1.5, 75],
   'claude-sonnet-5-5': [2, 0.1, 10],
+  'claude-sonnet-5-6': [2, 0.1, 10],
   'claude-sonnet-5': [2, 0.2, 10],
   'claude-sonnet-4': [3, 0.3, 15],
   'claude-haiku-4-5': [1, 0.1, 5],
@@ -138,7 +140,7 @@ export const narekenen = (g: Geld): number =>
 
 // How dear a model is, by its name or alias: 4 Fable and Mythos, 3 Opus, 2 Sonnet, 1 Haiku; 0 when unknown.
 export const trap = (model: string) => waarde<number>('RANG', model)
-const ALIAS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }
+const ALIAS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5' }
 export const volNaam = (model: string) => (model.startsWith('claude-') ? model : (ALIAS[model] ?? `claude-${model}`))
 
 // What one request costs on a model, from the counts the API reports; null without a price.

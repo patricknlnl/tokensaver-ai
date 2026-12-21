@@ -48,8 +48,8 @@ export const modelZin = (x: Pick<Beeld, 'dagen' | 'hoofdModel' | 'hoofdAlsOpus'>
     .reduce((n, [, h]) => n + h.usd, 0)
 
   return t(
-    ` Modeladvies: je hoofdchat liep de laatste ${x.dagen} dagen voor ${usd(fable)} op Fable 5.2; op Opus 5.5 hadden dezelfde tokens ${usd(x.hoofdAlsOpus)} minder gekost (berekend, API-waarde; een ander model doet ander werk, jij kiest).`,
-    ` Model advice: in the last ${x.dagen} days your main chat ran ${usd(fable)} on Fable 5.2; on Opus 5.5 the same tokens would have cost ${usd(x.hoofdAlsOpus)} less (calculated, API value; another model does different work, your choice).`,
+    ` Modeladvies: je hoofdchat liep de laatste ${x.dagen} dagen voor ${usd(fable)} op Fable 5.2; op Opus 5.6 hadden dezelfde tokens ${usd(x.hoofdAlsOpus)} minder gekost (berekend, API-waarde; een ander model doet ander werk, jij kiest).`,
+    ` Model advice: in the last ${x.dagen} days your main chat ran ${usd(fable)} on Fable 5.2; on Opus 5.6 the same tokens would have cost ${usd(x.hoofdAlsOpus)} less (calculated, API value; another model does different work, your choice).`,
   )
 
 }

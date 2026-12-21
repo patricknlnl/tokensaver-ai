@@ -54,6 +54,7 @@ import { AANTAL, ANDER_AANTAL, appAccount, appChatIds, appMappen, bronRegel, cha
 import type { Samenvoeging } from './deel'
 import type { Deelchat } from './deel'
 import type { Zin } from './toernooi'
+import { loopStappen, stand as loopStand } from './stappen'
 
 // One switch for all chats: LeanMap/off holds "1" when the saver is off. The kaart hook reads the same file.
 const uit = atom({ plugin: 'tokensaver-ai', key: 'uit' } as const, false)
@@ -971,8 +972,9 @@ const onderhoudTegoed = async ($: EngineInterface) => {
 let welkomBezig = false
 // The balance and welcome asked at the start of a session, still on its way: the first message of a fresh install waits for it
 // (at most TEGOED_WACHT_MS), since the server's signed texts (teksten.json) and the credit that opens the paid parts come with it.
+// 7 s, not 10: the whole turn.complete hook has a 10 s budget, and a wait of the full 10 s would use all of it.
 let tegoedStart: Promise<unknown> | null = null
-const TEGOED_WACHT_MS = 10_000
+const TEGOED_WACHT_MS = 7_000
 const wachtOpTegoedStart = async ($: EngineInterface) => {
   const p = tegoedStart
   if (!p) return
@@ -3427,11 +3429,14 @@ export const register: Register = on => {
       const gevraagd = e.model ?? e.parentModel
       const lager = grens !== '' && trap(gevraagd) > trap(grens)
       const model = lager ? grens : gevraagd
+      // The short names 'opus' and 'sonnet' go out as the full name from the table (VOLLE_NAAM), so the subagent runs on the
+      // newest model of that family even while Claude Code's own short name still points at the one before it.
+      const vol = (m: string): string => (m === 'opus' || m === 'sonnet' ? waarde<string>('VOLLE_NAAM', m) || m : m)
       const ms = wachtTijd(starts, `${e.subagentType}|${model}|${e.workflow ? 'w' : ''}`, await $.clock.now())
       wacht = Math.max(0, Math.round(ms))
       if (ms > 0) await $.clock.sleep(ms, { signal: next.signal })
       if (!lager) {
-        const r = await next(e)
+        const r = await next(typeof e.model === 'string' && vol(e.model) !== e.model ? { ...e, model: vol(e.model) } : e)
         // the AI itself asked a cheaper model than the main chat's while handing work off is on: an estimate in the day book.
         // Not while the chain is on: then the cheap model is the chain's doing, and that is never a gain of the plugin.
         if (r.agentId && e.model && e.parentModel && trap(e.model) > 0 && trap(e.model) < trap(e.parentModel) && (await leesBesteedUit($)) !== '' && !(await leesKeten($)))
@@ -3439,7 +3444,7 @@ export const register: Register = on => {
 
         return r
       }
-      const r = await next({ ...e, model: grens })
+      const r = await next({ ...e, model: vol(grens) })
       if (r.agentId) verlaagd.set(r.agentId, gevraagd)
       reden(`hulpmodel ${trap(gevraagd)}>${trap(grens)}`, 0)
 
@@ -4315,6 +4320,8 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    loopStand.stap = 'log'
+    loopStand.begin = Date.now()
     try {
       const b = e.agentId ? null : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown ?? null, () => null)
       await logRegel($, beurtRegel({ draad: draadNaam(e.agentId), ms: e.durationMs, reden: e.reason, verzoeken: (stappen.get(e.agentId ?? '') ?? 0) - (beurtBegin.get(e.agentId ?? '') ?? 0), b }))
@@ -4353,31 +4360,39 @@ export const register: Register = on => {
     } catch {
       // the log book never stands in the way of the answer
     }
+    // each step runs in turn; the loop stops before the next step once the engine has aborted the hook
+    const afsluit: Array<[string, () => Promise<unknown>]> = []
     if (!e.agentId) {
       bezig = false
-      await bewaarKas($)
-      await bewaarBoek($).catch(() => undefined)
-      await bewaarSpaar($).catch(() => undefined)
-      await bewaarSchade($).catch(() => undefined)
-      await kijkVanzelf($).catch(() => undefined)
-      await ijkAbo($).catch(() => undefined)
-      await bewaarLimieten($).catch(() => undefined)
-      await weekMelding($).catch(() => undefined)
-      await bewaarRedenen($).catch(() => undefined)
-      await zetLui($, (await leesLui($)).klaar).catch(() => undefined)
-      await misschienDenk($).catch(() => undefined)
-      await misschien($).catch(() => undefined)
-      await planWarm($).catch(() => undefined)
-      if (e.reason === 'answer' && !e.isAborted) await planDuw($).catch(() => undefined)
-      await bewaarLog($)
+      afsluit.push(
+        ['bewaarKas', async () => bewaarKas($)],
+        ['bewaarBoek', () => bewaarBoek($).catch(() => undefined)],
+        ['bewaarSpaar', () => bewaarSpaar($).catch(() => undefined)],
+        ['bewaarSchade', () => bewaarSchade($).catch(() => undefined)],
+        ['kijkVanzelf', () => kijkVanzelf($).catch(() => undefined)],
+        ['ijkAbo', () => ijkAbo($).catch(() => undefined)],
+        ['bewaarLimieten', () => bewaarLimieten($).catch(() => undefined)],
+        ['weekMelding', () => weekMelding($).catch(() => undefined)],
+        ['bewaarRedenen', () => bewaarRedenen($).catch(() => undefined)],
+        ['zetLui', async () => zetLui($, (await leesLui($)).klaar).catch(() => undefined)],
+        ['misschienDenk', () => misschienDenk($).catch(() => undefined)],
+        ['misschien', () => misschien($).catch(() => undefined)],
+        ['planWarm', () => planWarm($).catch(() => undefined)],
+      )
+      if (e.reason === 'answer' && !e.isAborted) afsluit.push(['planDuw', () => planDuw($).catch(() => undefined)])
+      afsluit.push(['bewaarLog', async () => bewaarLog($)])
     }
-    if (!e.agentId && (await ververs($))) $.ui.log(`tokensaver.ai: ${cijfers(await read($, stand))}`)
+    afsluit.push(['ververs', async () => {
+      if (!e.agentId && (await ververs($))) $.ui.log(`tokensaver.ai: ${cijfers(await read($, stand))}`)
+    }])
+    const klaar = await loopStappen(afsluit, next.signal, () => Date.now())
+    if (!klaar) return next(e)
 
     void meldStuur($).catch(() => undefined) // at most once an hour (meld.ts)
 
     return next(e)
   }).catch(async ($, e, next) => {
-    meldVeilig($, 'fout', 'turn.complete', next.error.kind, next.error.message ?? '')
+    meldVeilig($, 'fout', 'turn.complete', next.error.kind, `${next.error.message ?? ''} | stap ${loopStand.stap} | ${Math.round((Date.now() - loopStand.begin) / 1000)}s`)
     return next(e)
   })
 
@@ -5137,14 +5152,14 @@ export const register: Register = on => {
           {groep(tr('Hulpagents', 'Subagents'))}
           {kaartje(
             tr(
-              `Grotere klussen uit handen geven: ${isUit ? 'uit (tokensaver staat uit)' : isBesteedUit === 'opus' ? 'aan Opus 5.5' : isBesteedUit === 'sonnet' ? 'aan Sonnet' : 'uit'}`,
-              `Hand off bigger jobs: ${isUit ? 'off (tokensaver is off)' : isBesteedUit === 'opus' ? 'to Opus 5.5' : isBesteedUit === 'sonnet' ? 'to Sonnet' : 'off'}`,
+              `Grotere klussen uit handen geven: ${isUit ? 'uit (tokensaver staat uit)' : isBesteedUit === 'opus' ? 'aan Opus 5.6' : isBesteedUit === 'sonnet' ? 'aan Sonnet' : 'uit'}`,
+              `Hand off bigger jobs: ${isUit ? 'off (tokensaver is off)' : isBesteedUit === 'opus' ? 'to Opus 5.6' : isBesteedUit === 'sonnet' ? 'to Sonnet' : 'off'}`,
             ),
             <Box flexDirection="column">
               <Box>
                 <Button key="uitbesteden-uit" {...optie(isBesteedUit === '', tr('uit', 'off'))} onPress={() => schrijf('uitbesteden', '')} />
                 <Button key="uitbesteden-sonnet" {...optie(isBesteedUit === 'sonnet', tr('aan Sonnet', 'to Sonnet'))} onPress={() => schrijf('uitbesteden', 'sonnet')} />
-                <Button key="uitbesteden-opus" {...optie(isBesteedUit === 'opus', tr('aan Opus 5.5', 'to Opus 5.5'))} onPress={() => schrijf('uitbesteden', 'opus')} />
+                <Button key="uitbesteden-opus" {...optie(isBesteedUit === 'opus', tr('aan Opus 5.6', 'to Opus 5.6'))} onPress={() => schrijf('uitbesteden', 'opus')} />
               </Box>
               {isBesteedUit === 'opus' && nu.hulpmodel === 'sonnet' && (
                 <Text>{tr('Let op: het model van hulpagents staat op hoogstens Sonnet, dus de klus draait toch op Sonnet.', 'Note: the subagent model is set to at most Sonnet, so the job runs on Sonnet anyway.')}</Text>
@@ -5213,8 +5228,8 @@ export const register: Register = on => {
             <Box flexDirection="column">
             <Text dimColor>
               {tr(
-                'Staat de hoofdchat op denkniveau max, dan krijgt die een korte extra instructie: zo diep denken als de taak vraagt en alleen schrijven wat nodig is. Gemeten op 50 programmeertaken met Opus 5.5 op max (plugin 0.60.5): ruim de helft goedkoper dan met de plugin alleen, en alle 50 opgelost, net als zonder de instructie. Op denkniveau middel gaf hij geen meetbare winst; daarom alleen op max. Geldt vanaf je volgende bericht; bij het eerste bericht van een chat gaat de plugin uit van het denkniveau van de vorige chat.',
-                'When the main chat is at thinking level max, it gets a short extra instruction: think only as deeply as the task needs and write only what is needed. Measured on 50 programming tasks with Opus 5.5 at max (plugin 0.60.5): more than half cheaper than with the plugin alone, and all 50 solved, as without the instruction. At thinking level medium it gave no measurable gain, so max only. Applies from your next message; for the first message of a chat the plugin assumes the thinking level of the previous chat.',
+                'Staat de hoofdchat op denkniveau max, dan krijgt die een korte extra instructie: zo diep denken als de taak vraagt en alleen schrijven wat nodig is. Gemeten op 50 programmeertaken met Opus 5.6 op max (plugin 0.60.5): ruim de helft goedkoper dan met de plugin alleen, en alle 50 opgelost, net als zonder de instructie. Op denkniveau middel gaf hij geen meetbare winst; daarom alleen op max. Geldt vanaf je volgende bericht; bij het eerste bericht van een chat gaat de plugin uit van het denkniveau van de vorige chat.',
+                'When the main chat is at thinking level max, it gets a short extra instruction: think only as deeply as the task needs and write only what is needed. Measured on 50 programming tasks with Opus 5.6 at max (plugin 0.60.5): more than half cheaper than with the plugin alone, and all 50 solved, as without the instruction. At thinking level medium it gave no measurable gain, so max only. Applies from your next message; for the first message of a chat the plugin assumes the thinking level of the previous chat.',
               )}
             </Text>
             {wachtToernooi && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
@@ -5604,7 +5619,7 @@ export const register: Register = on => {
                   .sort((p, q) => q[1].usd - p[1].usd)
                   .map(([m, h]) => rij(`hm-${m}`, m.replace(/^claude-/, ''), tr(`${usd(h.usd)} · ${h.n} verzoeken`, `${usd(h.usd)} · ${h.n} requests`)))}
                 {rij('hm-niet', tr('Gescheeld door je keuze', 'Saved by your choice'), tr(`${usd(x.hoofdNietFable)} (niet op Fable gedraaid)`, `${usd(x.hoofdNietFable)} (not run on Fable)`))}
-                {rij('hm-als', tr('Nog te halen', 'Still to gain'), tr(`${usd(x.hoofdAlsOpus)} (als Fable-chats op Opus 5.5 liepen)`, `${usd(x.hoofdAlsOpus)} (if Fable chats ran on Opus 5.5)`))}
+                {rij('hm-als', tr('Nog te halen', 'Still to gain'), tr(`${usd(x.hoofdAlsOpus)} (als Fable-chats op Opus 5.6 liepen)`, `${usd(x.hoofdAlsOpus)} (if Fable chats ran on Opus 5.6)`))}
                 <Text dimColor>
                   {tr(
                     'Berekend: dezelfde tokens tegen twee prijzen, API-waarde. Je eigen keuze, nergens bij de besparing geteld. Een ander model schrijft niet dezelfde tokens en vindt niet dezelfde fouten.',
@@ -5874,7 +5889,7 @@ export const register: Register = on => {
           <Box flexDirection="column">
             {rij('s-aan', 'Tokensaver', isUit ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-kaart', tr('Kaart', 'Map'), isUit || isKaartUit ? tr('uit', 'off') : tr('aan', 'on'))}
-            {rij('s-besteed', tr('Uit handen geven', 'Hand off'), isUit || isBesteedUit === '' ? tr('uit', 'off') : isBesteedUit === 'opus' ? tr('aan Opus 5.5', 'to Opus 5.5') : tr('aan Sonnet', 'to Sonnet'))}
+            {rij('s-besteed', tr('Uit handen geven', 'Hand off'), isUit || isBesteedUit === '' ? tr('uit', 'off') : isBesteedUit === 'opus' ? tr('aan Opus 5.6', 'to Opus 5.6') : tr('aan Sonnet', 'to Sonnet'))}
             {rij('s-controle', tr('Controles per bouw', 'Reviews per build'), !isUit && isEenControle === 'auto' ? tr('auto (Claude schat in)', 'auto (Claude judges)') : !isUit && isEenControle ? tr('één', 'one') : tr('geen grens', 'no limit'))}
             {rij('s-toernooi', tr('Zuinige instructie op max', 'Lean instruction at max'), isUit || !isToernooi ? tr('uit', 'off') : tr('aan', 'on'))}
             {rij('s-warm', tr('Cache warmhouden', 'Keep cache warm'), isUit || warmMax === 0 ? tr('uit', 'off') : tr(`hoogstens ${warmMax} keer per pauze`, `at most ${warmMax} ${warmMax === 1 ? 'time' : 'times'} per pause`))}

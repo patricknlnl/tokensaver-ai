@@ -127,8 +127,8 @@ export const TABEL = {
     // Model families (the same for every program): rank, Fable budget, full name, family word, the lower paste limit for Fable.
     { programma: '*', model: 'mythos', waarden: { RANG: 4, FAMILIE: 'fable' } },
     { programma: '*', model: 'fable', waarden: { RANG: 4, FAMILIE: 'fable', FABLE_BUDGET: true, PLAK_VROEG: true, VOLLE_NAAM: 'claude-fable-5-2' } },
-    { programma: '*', model: 'opus', waarden: { RANG: 3, FAMILIE: 'opus', VOLLE_NAAM: 'claude-opus-5-5' } },
-    { programma: '*', model: 'sonnet', waarden: { RANG: 2, FAMILIE: 'sonnet', VOLLE_NAAM: 'claude-sonnet-5-5' } },
+    { programma: '*', model: 'opus', waarden: { RANG: 3, FAMILIE: 'opus', VOLLE_NAAM: 'claude-opus-5-6' } },
+    { programma: '*', model: 'sonnet', waarden: { RANG: 2, FAMILIE: 'sonnet', VOLLE_NAAM: 'claude-sonnet-5-6' } },
     { programma: '*', model: 'haiku', waarden: { RANG: 1, FAMILIE: 'haiku', VOLLE_NAAM: 'claude-haiku-5-5' } },
     { programma: 'codex', model: '*', waarden: { BEELD_AUTO: false, BEELD_TOOL: true } },
   ],
