@@ -11,7 +11,7 @@ import { SAMEN_ZIN, samen, type Spoor } from './samen'
 import { alleenHoofd, DENK_STAART, goedkoop, kortGebruikt, koud, kortNamen, kortPowerShell, kortSkills, langeNamen, schoonNaam, splitsMcp, wachtTijd } from './begin'
 import { PRIJSDATUM, dollar, erbij, isGeld, kapOpen, kostErbij, isUur, kosten, leegGeld, modelWinst, samengevat, stap, trap, vensterErbij, volNaam } from './geld'
 import type { Geld, Verbruik } from './geld'
-import { beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
+import { aannameTekst, beeld, bronTekst, isBoek, leegBoek, leesAdvies, naamDenk, naamModel, prijsRegels, telOp, voegSamen, vraag } from './instel'
 import type { Boek, Bron } from './instel'
 import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, START_TEKENS, type Tijdvak, boekLimieten, leesLimieten, limietNaam, ONDERDELEN, TELLERS, aboWaarde, boekSpaar, deelSamengevat, deelStap, denkGeschat, ijk, herstelAbo, isAbo, isDeel, schoonSpaar, leegAbo, leegDeel, leegLijst, leegSpaar, lijstStap, lijstTekens, perWeek, rondeKost, spaarBeeld, spaarVanaf, standaardPrijs, voegSpaar } from './spaar'
 import type { Abo, Deel, Herkomst, Lijst, SpaarBoek } from './spaar'
@@ -22,7 +22,7 @@ import { KOOP, VERSIE } from './adres'
 import { BIJWERK, leesNieuwste, leesStand, versieTekst } from './versie'
 import { staatAan, zetAan } from './bijwerk'
 import { STAFFEL } from './staffel'
-import { AANDEEL } from './spaar'
+import { AANDEEL, aboMelding, planNaam, planPrijs, type Login } from './spaar'
 import type { Echt } from './tegoed'
 import { type DagPost, drempelTekst, hulpDeel, leesPerVerzoek, moetPerVerzoek, perVerzoekDelen, perVerzoekTekst, perVerzoekVerschil, verschilWaar, vensterTerugUsd } from './perverzoek'
 import type { Functie } from './licentie'
@@ -1184,6 +1184,7 @@ const bewaarBoek = async ($: EngineInterface) => {
 // Subscription or API: the kind of login says it, and only a subscription reports limit windows. Asked once per chat.
 let bronNu: Bron | null = null
 let planNu = ''
+let loginNu: Login = { soort: '', type: '', tier: '', naam: '' }
 const leesBron = async ($: EngineInterface): Promise<Bron> => {
   if (bronNu !== null) return bronNu
   let soort = ''
@@ -1199,19 +1200,31 @@ const leesBron = async ($: EngineInterface): Promise<Bron> => {
     heeftLimiet = false
   }
   try {
-    // the plan's name is in the login record the person's own config file keeps
-    const huis = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
-    const o = (JSON.parse(await $.fs.read(`${huis}/.claude.json`)) as { oauthAccount?: { organizationType?: unknown; organizationRateLimitTier?: unknown } }).oauthAccount
-    const t = typeof o?.organizationType === 'string' ? o.organizationType.replace(/^claude_/, '') : ''
-    const x = typeof o?.organizationRateLimitTier === 'string' ? (/(\d+x)$/.exec(o.organizationRateLimitTier)?.[1] ?? '') : ''
-    planNu = [t ? t.charAt(0).toUpperCase() + t.slice(1) : '', x].filter(Boolean).join(' ')
+    // the plan's name is in the login record the person's own config file keeps (in CLAUDE_CONFIG_DIR when that is set)
+    const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || (await huisVan($))
+    const o = (JSON.parse(await $.fs.read(`${cfg}/.claude.json`)) as { oauthAccount?: Record<string, unknown> }).oauthAccount
+    const veld = (k: string) => (typeof o?.[k] === 'string' ? (o[k] as string) : '')
+    loginNu = { soort, type: veld('organizationType'), tier: veld('organizationRateLimitTier'), naam: veld('planDisplayName') }
   } catch {
-    planNu = ''
+    loginNu = { soort, type: '', tier: '', naam: '' }
   }
+  planNu = planNaam(loginNu)
   const bron: Bron = heeftLimiet || soort === 'claude.ai' ? 'abo' : soort === '' || soort === 'none' || soort === 'oauth-token' ? '' : 'api'
   if (bron !== '') bronNu = bron // not known yet (no answer from the server): ask again later
 
   return bron
+}
+// The plan this chat runs on goes into the reports once per chat, after an answer (the limits are known then), so a plan the plugin does
+// not know shows up by itself. When the source is not known after the first answer, the next two are waited for.
+let aboPogingen = 0
+const meldAbo = async ($: EngineInterface) => {
+  if (aboPogingen >= 3) return
+  aboPogingen++
+  const bron = await leesBron($)
+  if (bron === '' && aboPogingen < 3) return
+  aboPogingen = 3
+  const m = aboMelding(bron, loginNu)
+  meldVeilig($, m.t, 'abonnement', m.soort, m.regel)
 }
 // The source a saving is booked under. On a subscription whose 5-hour or weekly limit is full, work goes on only as extra usage, paid
 // per token: those savings are real dollars, so they count as API (and the credit takes 5% of them, tegoed.ts). Asked at most once a minute.
@@ -1796,7 +1809,10 @@ const leesAbo = async ($: EngineInterface): Promise<Abo> => {
     // first time
   }
 
-  return a.isEigenPrijs || a.prijsMaand > 0 ? a : { ...a, prijsMaand: standaardPrijs(planNu) }
+  // the price of the plan of now, not the one kept from before (someone who went from Pro to Max); an assumed price is never kept here
+  const prijs = standaardPrijs(planNu)
+
+  return a.isEigenPrijs || prijs === 0 ? a : { ...a, prijsMaand: prijs }
 }
 const ijkAbo = async ($: EngineInterface) => {
   if ((await leesBron($)) !== 'abo') return
@@ -3169,6 +3185,7 @@ export const register: Register = on => {
       try {
         teller = telOp(teller, await vandaag($), e.agentId !== undefined, r.usage, await leesBron($), gestuurd)
         tellerVuil = true
+        await meldAbo($)
         // sent at low where high or above was asked: an estimate, kept apart from what is counted
         if (lager && g === 'low' && (DENK[e.effort as string] ?? 0) >= 3) {
           spaar = boekSpaar(spaar, await vandaag($), GESCHAT, await spaarBron($), denkGeschat(r.usage), 0)
@@ -4634,6 +4651,8 @@ export const register: Register = on => {
     // One amount, in the money really paid: API dollars, or the subscription's share once it is measured.
     const plus = (p: Herkomst, q: Herkomst): Herkomst => ({ api: p.api + q.api, abo: p.abo + q.abo, onbekend: p.onbekend + q.onbekend })
     const isOmgerekend = aboWaarde(abo, 1) !== null
+    // the plan's price is assumed: said beside every explanation of the charge, and only when there is one
+    const isAangenomen = BETALEN_AAN && bron === 'abo' && planPrijs(planNu).isAangenomen && moetBetalen(lic, planVoor(bron, planNu))
     const som = (v: Herkomst) => v.api + v.abo + v.onbekend
     // an amount as a share of one weekly limit: worded so it is not read as the share saved
     const weekDeel = (n: number) => {
@@ -4954,6 +4973,7 @@ export const register: Register = on => {
                   {welkomNu && rij('t-welkom', tr('Welkomsttegoed', 'Welcome credit'), tr(`${dollar(welkomNu.usd)}: hiermee staan de betaalde onderdelen aan`, `${dollar(welkomNu.usd)}: this turns the paid parts on`))}
                   {rij('t-licentie', tr('Licentie', 'Licence'), licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu))}
                   {rij('t-af', tr('Afschrijving', 'Charge'), tr(`${Math.round(AANDEEL * 100)}% van de aantoonbare besparing`, `${Math.round(AANDEEL * 100)}% of the provable saving`))}
+                  {isAangenomen && <Text dimColor>{aannameTekst(planNu)}</Text>}
                 </Box>
               )}
               {BETALEN_AAN && (
@@ -5739,6 +5759,7 @@ export const register: Register = on => {
                   {tr('Prijs aanpassen: /tokensaver abonnement 200.', 'Change the price: /tokensaver subscription 200.')}
                 </Text>
               )}
+              {isAangenomen && <Text dimColor>{aannameTekst(planNu)}</Text>}
             </Box>,
           )}
           {kaartje(

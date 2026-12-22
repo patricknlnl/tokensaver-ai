@@ -9,7 +9,7 @@
 // A v1 file stays readable and keeps working as before until the server knows the account routes.
 import { leesLicentie } from './licentie'
 import type { Licentie } from './licentie'
-import { AANDEEL, grondslag, spaarBeeld, standaardPrijs } from './spaar'
+import { AANDEEL, grondslag, planPrijs, spaarBeeld } from './spaar'
 import { dollar } from './geld'
 import { t } from './taal'
 import type { Abo, SpaarBoek } from './spaar'
@@ -177,14 +177,14 @@ export const voegCode = (t: Tegoed, c: Code): { tegoed: Tegoed; nieuw: boolean }
 /** What the savings booked since the last save cost: the share of what the saver itself left out, on the API in dollars, on a
  * subscription as the share of its price (only once that could be measured). Never of an estimate, never of a cheaper model the person chose.
  * The price is the plan's list price (standaardPrijs: Pro $20, Max 5x $100, Max 20x $200), never the one typed with
- * /tokensaver abonnement, which only changes what the panel shows; a plan not known pays nothing on the subscription part. */
+ * /tokensaver abonnement, which only changes what the panel shows; a paid plan without a known price counts as the lowest one (planPrijs), and the panel says so. */
 export const afschrijving = (erbij: SpaarBoek, abo: Abo, plan: string): number => afrekening(erbij, abo, plan, 0).bedrag
 /** As afschrijving, with costs carried over: `kostOpen` (costs of earlier settlements not yet set off) comes off this grondslag first,
  * and what stays negative is carried on. So the share taken over time is 5% of (saving less costs), however often it is settled,
  * and never below nought. */
 export const afrekening = (erbij: SpaarBoek, abo: Abo, plan: string, kostOpen: number): { bedrag: number; kostOpen: number } => {
   const t = spaarBeeld(erbij, '9999-12-31').totaal
-  const g = grondslag(t.eigen, { ...abo, prijsMaand: standaardPrijs(plan) }).bedrag - (Number.isFinite(kostOpen) && kostOpen > 0 ? kostOpen : 0)
+  const g = grondslag(t.eigen, { ...abo, prijsMaand: planPrijs(plan).prijs }).bedrag - (Number.isFinite(kostOpen) && kostOpen > 0 ? kostOpen : 0)
 
   return g > 0 ? { bedrag: g * AANDEEL, kostOpen: 0 } : { bedrag: 0, kostOpen: r6(-g) }
 }

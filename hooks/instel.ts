@@ -2,6 +2,7 @@
 // what each setting would have saved on that use (calculated, never measured), and the question put to a model for advice.
 import { dollar, prijs } from './geld'
 import type { Verbruik } from './geld'
+import { LAAGSTE_PRIJS } from './spaar'
 import { t } from './taal'
 import { waarde } from './tabel'
 
@@ -264,6 +265,12 @@ export const bronTekst = (bron: Bron, plan: string) =>
     : bron === 'api'
       ? t('Je betaalt per token (API): de dollarbedragen hieronder zijn een schatting van wat je betaalt, tegen de officiele prijslijst.', 'You pay per token (API): the dollar amounts below estimate what you pay, at the official price list.')
       : t('Of deze chat op een abonnement of per token (API) draait, is niet vast te stellen. De dollarbedragen zijn tegen API-prijzen.', 'Whether this chat runs on a subscription or per token (API) cannot be determined. The dollar amounts are at API prices.')
+/** Said wherever the charge is explained, when the price of the plan is not known: the amount is an assumption, not certain. */
+export const aannameTekst = (plan: string) =>
+  t(
+    `Let op, dit is niet zeker: ${plan ? `de plugin kent de prijs van je abonnement (${plan}) niet` : 'de plugin kan niet lezen welk abonnement je hebt'}. Voor je tegoed neemt hij daarom de laagste prijs aan: Pro, $${LAAGSTE_PRIJS} per maand.`,
+    `Note, this is not certain: the plugin ${plan ? `does not know the price of your plan (${plan})` : 'cannot read which plan you have'}. For your credit it therefore assumes the lowest price: Pro, $${LAAGSTE_PRIJS} a month.`,
+  )
 export const naamModel = (g: string) => (g === 'sonnet' ? t('hoogstens Sonnet', 'at most Sonnet') : g === 'opus' ? t('hoogstens Opus', 'at most Opus') : t('geen grens', 'no limit'))
 export const naamDenk = (g: string) => (g === 'low' ? t('hoogstens laag', 'at most low') : g === 'medium' ? t('hoogstens middel', 'at most medium') : t('geen grens', 'no limit'))
 

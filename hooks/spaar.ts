@@ -258,8 +258,39 @@ export const isAbo = (o: unknown): o is Abo => {
   // dollars per percent: 0 (not measured yet) or at least a cent; a tiny or negative one would make the share endless
   return !!a && a.v === 1 && [a.prijsMaand, a.p0, a.u0, a.p1, a.u1, a.usdPerPct].every(Number.isFinite) && typeof a.venster === 'string' && (a.usdPerPct === 0 || (a.usdPerPct as number) >= MIN_USD_PER_PCT)
 }
-/** Monthly list price in dollars by the plan's name; 0 when not known (the person can give their own). */
-export const standaardPrijs = (plan: string) => (/max 20x/i.test(plan) ? 200 : /max 5x/i.test(plan) ? 100 : /^max/i.test(plan) ? 100 : /^pro/i.test(plan) ? 20 : 0)
+/** Monthly list price in dollars by the plan's name; 0 when not known (the person can give their own). Ultra is the new name of Max 20x. */
+export const standaardPrijs = (plan: string) => (/max 20x|^ultra/i.test(plan) ? 200 : /max 5x/i.test(plan) ? 100 : /^max/i.test(plan) ? 100 : /^pro/i.test(plan) ? 20 : 0)
+/** The lowest price of a paid plan (Pro): what a paid plan without a known price is counted as (the owner's choice, 22 Dec 2026). */
+export const LAAGSTE_PRIJS = 20
+/** The price the credit is charged with. `isAangenomen`: it is an assumption, and the panel has to say so. Free pays nothing. */
+export const planPrijs = (plan: string): { prijs: number; isAangenomen: boolean } => {
+  const prijs = standaardPrijs(plan)
+
+  return prijs > 0 || /^free/i.test(plan) ? { prijs, isAangenomen: false } : { prijs: LAAGSTE_PRIJS, isAangenomen: true }
+}
+/** What the login record says of the plan: the kind of login, the organization's type and tier, and the name the server shows. */
+export type Login = { soort: string; type: string; tier: string; naam: string }
+/** The plan's name as the plugin uses it ('Max 20x', 'Pro', 'Team'); '' when the login record does not say. */
+export const planNaam = (l: Login) => {
+  const t = l.type.replace(/^claude_/, '')
+
+  return [t ? t.charAt(0).toUpperCase() + t.slice(1) : '', /(\d+x)$/.exec(l.tier)?.[1] ?? ''].filter(Boolean).join(' ')
+}
+/**
+ * The report of the plan a chat runs on: the names the server gives a plan, never who. A plan without a price here, or a login that
+ * does not tell, counts as an error, so the owner hears of it. An own tier or name of a company (Enterprise) could name that company: left out.
+ */
+export const aboMelding = (bron: Bron, l: Login): { t: 'fout' | 'actie'; soort: string; regel?: string } => {
+  const kaal = (x: string) => x.replace(/[^A-Za-z0-9_. +-]/g, '').trim().slice(0, 24)
+  const soort = kaal(l.soort) || 'none'
+  if (bron === 'api') return { t: 'actie', soort: `api ${soort}` }
+  if (bron === '') return { t: 'fout', soort: `unknown login ${soort}`, regel: 'subscription or API could not be told' }
+  const tier = /^default_[a-z0-9_]+$/.test(l.tier) ? kaal(l.tier.replace(/^default_/, '')) : l.tier ? 'other tier' : 'no tier'
+  const naam = /enterprise/i.test(l.type) ? '' : kaal(l.naam)
+  const plan = l.type ? [kaal(l.type), tier, naam].filter(Boolean).join(' ') : `no plan name, login ${soort}`
+
+  return standaardPrijs(planNaam(l)) > 0 ? { t: 'actie', soort: plan } : { t: 'fout', soort: plan, regel: 'no price known for this plan, counted as the lowest' }
+}
 export const MIN_PUNTEN = 3
 // `pct` is the weekly limit's percentage used now, `usd` the API value this machine has counted on the subscription so far.
 // A new window, or a count that went down (old days left the book), starts the measurement again; the last good rate stays.
