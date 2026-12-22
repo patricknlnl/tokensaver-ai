@@ -667,20 +667,43 @@ const wijzigTegoed = ($: EngineInterface, f: (ruw: Tegoed) => Tegoed | null) => 
 // What is signed for this computer (codes with the server's proof, a licence), checked by node (tegoed.mjs) only when one of the two
 // files changed. When node cannot be run: no codes and no licence, not cached, so the next call tries again. `tekst`: the credit
 // file as it was read for the check; what node found counts for that text only.
-let echtNu: { sleutel: string; echt: Echt } | null = null
+let echtNu: { sleutel: string; echt: Echt; tekst: string } | null = null
 /** False while the last read of the credit file found it unreadable and this chat had no good read before: then what is open is not kept. */
 let tegoedZeker = true
-const echtVan = async ($: EngineInterface): Promise<{ echt: Echt | null; tekst: string }> => {
+/** Node reads the credit file itself, a moment after `tekst` was read: whether it checked the same balance. */
+const isZelfdeStand = (tekst: string, e: Echt) => {
+  const t = leesTegoed(tekst)
+
+  return t.v !== 2 || !t.stand || !e.stand || e.stand.n === t.stand.n
+}
+/**
+ * Another chat can write a new balance while node checks (about half a second). The numbers then differ, and until 0.61.31 that
+ * counted as no credit: "credit used up" with $8 left, and the paid parts closed (22 Dec). Now the file is read again and, when that
+ * is not what node checked either, checked again; after three times the last good check of this chat counts.
+ */
+const echtVan = async ($: EngineInterface, poging = 1): Promise<{ echt: Echt | null; tekst: string }> => {
   const [tp, lp] = [await tegoedPad($), await licentiePad($)]
   const { tekst, zeker } = await leesTegoedTekst($, tp)
   tegoedZeker = zeker
   // teksten.json (the server's signed texts) sits beside tegoed.json; node reads it itself, but a changed file must not be served from the cache
-  const sleutel = `${tekst}\u0000${await $.fs.read(lp).catch(() => '')}\u0000${await $.fs.read(await tekstenPad($)).catch(() => '')}`
+  const rest = `\u0000${await $.fs.read(lp).catch(() => '')}\u0000${await $.fs.read(await tekstenPad($)).catch(() => '')}`
+  const sleutel = `${tekst}${rest}`
   if (sleutel === '\u0000\u0000') return { echt: { codes: [], licentie: null }, tekst }
   if (echtNu?.sleutel === sleutel) return { echt: echtNu.echt, tekst }
   const r = await $.process.run(['node', `${$.plugin.root}/hooks/tegoed.mjs`, 'alles', tp, lp], { timeoutMs: 20_000 }).catch(() => null)
   const e = r && r.exitCode === 0 ? leesEchtUit(r.stdout) : null
-  if (e) echtNu = { sleutel, echt: e }
+  if (e && !isZelfdeStand(tekst, e)) {
+    const na = await leesTegoedTekst($, tp)
+    if (na.zeker && leesTegoed(na.tekst).stand && isZelfdeStand(na.tekst, e)) {
+      echtNu = { sleutel: `${na.tekst}${rest}`, echt: e, tekst: na.tekst }
+      return { echt: e, tekst: na.tekst }
+    }
+    if (poging < 3) return echtVan($, poging + 1)
+    if (echtNu) return { echt: echtNu.echt, tekst: echtNu.tekst }
+    tegoedZeker = false
+    return { echt: e, tekst }
+  }
+  if (e) echtNu = { sleutel, echt: e, tekst }
   // node could not be run or answered nothing (many chats starting at once): not "no credit" for long; the last check of the same files counts
   else if (echtNu) return { echt: echtNu.echt, tekst }
   else tegoedZeker = false
@@ -833,7 +856,8 @@ const paneelTikken = ($: EngineInterface): void => {
     if (!open) return
     await haalStand($).catch(() => undefined)
     if (!koopTicket) await haalKaartje($)
-    paneelTikken($)
+    // a redraw during the wait above may have started the next round already: a second clock here would double them every minute
+    if (!paneelVerversen) paneelTikken($)
   })
 }
 // The Overview tab's numbers go with the balance check, for the owner's dashboard: numbers and the version only (no names, paths or
@@ -4680,7 +4704,6 @@ export const register: Register = on => {
 
       return `${g >= 0.005 ? tr(`; geschat ${dollar(g)}`, `; estimated ${dollar(g)}`) : ''}${f >= 0.005 ? tr(`; van Fable afgehaald ${dollar(f)}`, `; taken off Fable ${dollar(f)}`) : ''}`
     }
-    // a card: title, the figures, and its explanation folded away behind one button
     // free or with credit, straight from the licence rules (FUNCTIES and the licence that applies): no second list here
     const SLEUTEL_FUNCTIE: Record<string, string> = { kaart: 'kaart', warm: 'warmhouden', controle: 'eencontrole', denk: 'hulpdenken', uitbesteden: 'uitbesteden', hulpmodel: 'hulpmodel', beeld: 'beeld', toernooi: 'toernooi' }
     const etiket = (sleutel: string): string | null => {
@@ -4691,36 +4714,54 @@ export const register: Register = on => {
       const isOpenHier = !lic.betaald.includes(f) || !moetBetalen(lic, planVoor(bron, planNu)) || (lic.open.includes(f) && (lic.tot === '' || dagNu <= lic.tot)) || tegoedNu > 0
       return isOpenHier ? tr('met tegoed · open voor jou', 'with credit · open for you') : tr('met tegoed', 'with credit')
     }
-    const kaartje = (titel: string, inhoud: RenderChildren, uitleg?: RenderChildren, sleutel = titel, kleur?: 'success' | 'warning') => {
+    // a card that stays open: the title and what is in it
+    const kaartje = (titel: string, inhoud: RenderChildren, kleur?: 'success' | 'warning') => (
+      <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={kleur} borderDimColor={!kleur} paddingX={1}>
+        <Text bold color={kleur}>{titel}</Text>
+        {inhoud}
+      </Box>
+    )
+    // a row that folds: one line with the title on the left and its value now on the right (after the free/credit tag on the settings
+    // tab); when open, the content below it, indented. No border around a closed row, so a narrow pane wraps it neatly.
+    const klap = (sleutel: string, titel: string, stand: string, inhoud: RenderChildren) => {
       const isOpen = (p.uitleg ?? []).includes(sleutel)
       const tag = p.tab === 'instellingen' ? etiket(sleutel) : null
 
       return (
-        <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={kleur} borderDimColor={!kleur} paddingX={1}>
-          <Box justifyContent="space-between">
-            <Box>
-              <Text bold color={kleur}>{titel}</Text>
-              {tag ? <Text key={`tag-${sleutel}`} dimColor>{` [${tag}]`}</Text> : null}
-            </Box>
-            {uitleg ? (
-              <Button
-                key={`uitleg-${sleutel}`}
-                plain
-                dimColor
-                label={isOpen ? tr('▾ uitleg', '▾ explanation') : tr('▸ uitleg', '▸ explanation')}
-                onPress={async () => void (await update($, paneel, q => ({ ...q, uitleg: isOpen ? (q.uitleg ?? []).filter(k => k !== sleutel) : [...(q.uitleg ?? []), sleutel] })))}
-              />
+        <Box key={`klap-${sleutel}`} flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2} justifyContent="space-between">
+            <Button
+              key={`uitleg-${sleutel}`}
+              plain
+              label={`${isOpen ? '▾' : '▸'} ${titel}`}
+              onPress={async () => void (await update($, paneel, q => ({ ...q, uitleg: isOpen ? (q.uitleg ?? []).filter(k => k !== sleutel) : [...(q.uitleg ?? []), sleutel] })))}
+            />
+            {stand !== '' || tag ? (
+              <Box columnGap={1}>
+                {tag ? <Text dimColor>{` [${tag}]`}</Text> : null}
+                {stand !== '' ? <Text bold>{stand}</Text> : null}
+              </Box>
             ) : null}
           </Box>
-          {inhoud}
-          {uitleg && isOpen ? (
-            <Box flexDirection="column" marginTop={1}>
-              {uitleg}
+          {isOpen ? (
+            <Box flexDirection="column" paddingLeft={2} marginBottom={1}>
+              {inhoud}
             </Box>
           ) : null}
         </Box>
       )
     }
+    // an explanation as points: a short bold heading, its text in the normal colour under it, a blank line between points
+    const punten = (lijst: [string, string | RenderChildren][]) => (
+      <Box flexDirection="column" marginTop={1}>
+        {lijst.map(([kopje, tekst], i) => (
+          <Box key={`punt-${i}`} flexDirection="column" marginTop={i > 0 ? 1 : 0}>
+            <Text bold>{kopje}</Text>
+            {typeof tekst === 'string' ? <Text>{tekst}</Text> : <Box flexDirection="column">{tekst}</Box>}
+          </Box>
+        ))}
+      </Box>
+    )
     const rij = (sleutel: string, links: string, rechts: string) => (
       <Box key={sleutel}>
         <Box width={24}>
@@ -4882,41 +4923,6 @@ export const register: Register = on => {
             )}
           </Text>
           {kaartje(
-            'Taal / Language',
-            <Box flexDirection="column">
-              <Box>
-                {(
-                  [
-                    ['nl', 'Nederlands'],
-                    ['en', 'English'],
-                  ] as const
-                ).map(([w, l]) => (
-                  <Button
-                    key={`taal-${w}`}
-                    {...optie(taalNu === w, l)}
-                    onPress={async () => {
-                      try {
-                        await $.fs.write(await taalPad($), w)
-                        zetTaal(w)
-                        await ververs($).catch(() => false)
-                      } catch {
-                        $.ui.toast(tr('Omzetten is niet gelukt.', 'The change did not work.'))
-                      }
-                      await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
-                    }}
-                  />
-                ))}
-              </Box>
-            </Box>,
-            <Text dimColor>
-              {tr(
-                `De taal van dit paneel, de meldingen en /tokensaver.${isTaalGekozen ? '' : ' Nog niet gekozen: volgt de taal van Claude Code (language in ~/.claude/settings.json), anders Engels.'}`,
-                `The language of this panel, the messages and /tokensaver.${isTaalGekozen ? '' : ' Not chosen yet: follows Claude Code\'s language (language in ~/.claude/settings.json), otherwise English.'}`,
-              )}
-            </Text>,
-            'taal',
-          )}
-          {kaartje(
             `Tokensaver: ${isUit ? tr('uit', 'off') : tr('aan', 'on')}`,
             <Box flexDirection="column">
               <Box>
@@ -4933,9 +4939,8 @@ export const register: Register = on => {
                   }}
                 />
               </Box>
+              <Text dimColor>{tr('Alles in een keer aan of uit, voor alle chats.', 'Everything on or off at once, for all chats.')}</Text>
             </Box>,
-            <Text dimColor>{tr('Alles in een keer aan of uit, voor alle chats.', 'Everything on or off at once, for all chats.')}</Text>,
-            'aanuit',
           )}
           {kaartje(
             tr('Tegoed', 'Credit'),
@@ -5050,54 +5055,50 @@ export const register: Register = on => {
               )}
             </Box>,
           )}
-          {kaartje(
-            tr(`Automatisch bijwerken: ${isAutoAan ? 'aan' : 'uit'}`, `Automatic updates: ${isAutoAan ? 'on' : 'off'}`),
-            isAutoAan ? <Text dimColor>{tr('Claude Code haalt een nieuwe versie zelf op bij het starten.', 'Claude Code fetches a new version itself at startup.')}</Text> : <Box>{autoKnop}</Box>,
-            <Text dimColor>
-              {tr(
-                'Zet in je eigen instellingen van Claude Code (~/.claude/settings.json) dat deze plugin bij het starten wordt bijgewerkt. Verder verandert er niets in dat bestand. Uitzetten: /plugin, Marketplaces, tokensaver-ai.',
-                'Sets in your own Claude Code settings (~/.claude/settings.json) that this plugin is updated at startup. Nothing else in that file changes. To turn off: /plugin, Marketplaces, tokensaver-ai.',
-              )}
-            </Text>,
-            'autobijwerken',
-          )}
           {groep(tr('Besparen', 'Saving'))}
-          {kaartje(
-            tr(`Kaart bij lange bestanden: ${isUit ? 'uit (tokensaver staat uit)' : isKaartUit ? 'uit' : 'aan'}`, `Map of long files: ${isUit ? 'off (tokensaver is off)' : isKaartUit ? 'off' : 'on'}`),
+          {klap(
+            'kaart',
+            tr('Kaart bij lange bestanden', 'Map of long files'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : isKaartUit ? tr('uit', 'off') : tr('aan', 'on'),
             <Box flexDirection="column">
               <Box>
                 <Button key="kaart-aan" {...optie(!isKaartUit, tr('aan', 'on'))} onPress={() => schrijf('kaartuit', '0')} />
                 <Button key="kaart-uit" {...optie(isKaartUit, tr('uit', 'off'))} onPress={() => schrijf('kaartuit', '1')} />
               </Box>
+              {punten([[tr('Wat het doet', 'What it does'), tr('Claude krijgt van een lang bestand eerst een kaart en de passende stukken.', 'For a long file Claude first gets a map and the parts that fit.')]])}
             </Box>,
-            <Text dimColor>{tr('Claude krijgt van een lang bestand eerst een kaart en de passende stukken.', 'For a long file Claude first gets a map and the parts that fit.')}</Text>,
-            'kaart',
           )}
-          {kaartje(
-            tr(
-              `Cache warmhouden in een pauze: ${isUit ? 'uit (tokensaver staat uit)' : warmMax === 0 ? 'uit' : `hoogstens ${warmMax} keer`}`,
-              `Keep the cache warm through a pause: ${isUit ? 'off (tokensaver is off)' : warmMax === 0 ? 'off' : `at most ${warmMax} ${warmMax === 1 ? 'time' : 'times'}`}`,
-            ),
+          {klap(
+            'warm',
+            tr('Cache warmhouden in een pauze', 'Keep the cache warm through a pause'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : warmMax === 0 ? tr('uit', 'off') : tr(`hoogstens ${warmMax} keer`, `at most ${warmMax} ${warmMax === 1 ? 'time' : 'times'}`),
             <Box flexDirection="column">
               <Box>
                 {[0, 1, 2, 3, 8, WARM_MEEST].map(n => (
                   <Button key={`warm-${n}`} {...optie(warmMax === n, n === 0 ? tr('uit', 'off') : tr(`${n} keer`, `${n} ${n === 1 ? 'time' : 'times'}`))} onPress={() => schrijf('warmhouden', String(n))} />
                 ))}
               </Box>
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr('Na een uur stilte wordt de hele chat opnieuw naar de cache geschreven. Vlak daarvoor leest de plugin de chat een keer, zodat het uur opnieuw ingaat: elke lezing houdt de chat bijna een uur langer warm, ' + WARM_MEEST + ' keer is ruim 15 uur.', `After an hour of silence the whole chat is written to the cache again. Just before that the plugin reads the chat once, so the hour starts over: each read keeps the chat warm for almost an hour more, ${WARM_MEEST} times is over 15 hours.`),
+                ],
+                [
+                  tr('Kosten', 'Cost'),
+                  tr(`Een lezing kost een tachtigste tot een twintigste van opnieuw schrijven (prijslijst, per model); ook ${WARM_MEEST} lezingen kosten dus minder dan één keer opnieuw schrijven.`, `A read costs an eightieth to a twentieth of writing the chat again (price list, by model), so even ${WARM_MEEST} reads cost less than writing it once.`),
+                ],
+                [tr('Let op', 'Note'), tr('Kom je niet terug, dan zijn de leesverzoeken voor niets.', 'If you do not come back, the reads were for nothing.')],
+                [
+                  tr('Hoort erbij', 'Part of it'),
+                  tr('Een hulpagent die in de shell op iets wacht, wacht in stukken van 230 seconden, zodat zijn cache van 5 minuten niet verloopt.', 'a subagent waiting for something in the shell waits in steps of 230 seconds, so its 5-minute cache does not lapse.'),
+                ],
+              ])}
             </Box>,
-            <Text dimColor>
-              {tr(
-                `Na een uur stilte wordt de hele chat opnieuw naar de cache geschreven. Vlak daarvoor leest de plugin de chat een keer, zodat het uur opnieuw ingaat: elke lezing houdt de chat bijna een uur langer warm, ${WARM_MEEST} keer is ruim 15 uur. Een lezing kost een tachtigste tot een twintigste van opnieuw schrijven (prijslijst, per model); ook ${WARM_MEEST} lezingen kosten dus minder dan één keer opnieuw schrijven. Kom je niet terug, dan zijn de leesverzoeken voor niets. Hoort erbij: een hulpagent die in de shell op iets wacht, wacht in stukken van 230 seconden, zodat zijn cache van 5 minuten niet verloopt.`,
-                `After an hour of silence the whole chat is written to the cache again. Just before that the plugin reads the chat once, so the hour starts over: each read keeps the chat warm for almost an hour more, ${WARM_MEEST} times is over 15 hours. A read costs an eightieth to a twentieth of writing the chat again (price list, by model), so even ${WARM_MEEST} reads cost less than writing it once. If you do not come back, the reads were for nothing. Part of it: a subagent waiting for something in the shell waits in steps of 230 seconds, so its 5-minute cache does not lapse.`,
-              )}
-            </Text>,
-            'warm',
           )}
-          {kaartje(
-            tr(
-              `Bestand als afbeelding: ${isUit ? 'uit (tokensaver staat uit)' : !magBeeld ? 'niet in je licentie' : beeldNu === '1' ? 'aan, alleen Fable' : beeldNu === '2' ? 'aan, Fable en Opus' : 'uit'}`,
-              `File as image: ${isUit ? 'off (tokensaver is off)' : !magBeeld ? 'not in your licence' : beeldNu === '1' ? 'on, Fable only' : beeldNu === '2' ? 'on, Fable and Opus' : 'off'}`,
-            ),
+          {klap(
+            'beeld',
+            tr('Bestand als afbeelding', 'File as image'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : !magBeeld ? tr('niet in je licentie', 'not in your licence') : beeldNu === '1' ? tr('aan, alleen Fable', 'on, Fable only') : beeldNu === '2' ? tr('aan, Fable en Opus', 'on, Fable and Opus') : tr('uit', 'off'),
             <Box flexDirection="column">
               <Box>
                 <Button key="beeld-uit" {...optie(beeldNu === '', tr('uit', 'off'))} onPress={() => schrijf('beeld', '0')} />
@@ -5109,18 +5110,40 @@ export const register: Register = on => {
                 <Button key="meer-uit" {...optie(!meerNu, tr('uit', 'off'))} onPress={() => schrijf('beeldmeer', '0')} />
                 <Button key="meer-aan" {...optie(meerNu, tr('aan', 'on'))} onPress={() => schrijf('beeldmeer', '1')} />
               </Box>
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr(
+                    'Proef. Claude krijgt een lang tekstbestand als afbeelding, wat minder tokens kost; om iets letterlijk over te nemen leest het de regels daarna als tekst. Gemeten op Fable; op Opus niet gemeten. Lange uitvoer van opdrachten en de bewaarde chat na het samenvatten blijven alleen op Fable.',
+                    'Trial. Claude gets a long text file as an image, which costs fewer tokens; to copy something exactly it then reads those lines as text. Measured on Fable; not measured on Opus. Long command output and the kept chat after a summary stay on Fable only.',
+                  ),
+                ],
+                [
+                  tr('Meer als afbeelding', 'More as images'),
+                  tr(
+                    'Staat uit tot je het aanzet; werkt alleen als dit onderdeel aan staat. Ook de samenvatting van de chat, een lang antwoord van WebFetch of WebSearch, lange zoekresultaten (Grep), lijsten, zoekresultaten en paginastructuur van koppelingen (MCP) en, bij Fable en Opus, lange uitvoer op Opus komen als afbeelding; dat is niet gemeten en de kans op een verkeerd gelezen teken is groter.',
+                    'Off until you turn it on; works only while this part is on. The summary of the chat, a long WebFetch or WebSearch answer, long search hits (Grep), lists, search results and page structure from connectors (MCP) and, with Fable and Opus, long output on Opus come as images too; that was not measured and a misread character is more likely.',
+                  ),
+                ],
+                [
+                  tr('Wanneer', 'When'),
+                  tr('Geldt vanaf de volgende opdracht; de tool zelf komt in nieuwe chats.', 'Applies from the next command; the tool itself comes in new chats.'),
+                ],
+                [
+                  tr('Let op', 'Note'),
+                  tr(
+                    'Kan kwaliteit kosten: in een afbeelding kan een teken verkeerd gelezen worden. Dat beperken we: een wijziging in zo\'n bestand gaat pas door nadat Claude de regels als tekst heeft gelezen, en om iets letterlijk over te nemen krijgt het de opdracht dat eerst te doen; een bestand komt alleen als afbeelding als dat duidelijk minder tokens kost; en leest Claude daarna te vaak toch de tekst, dan gaat het onderdeel vanzelf uit.',
+                    'It can cost quality: in an image a character can be misread. We limit that: a change to such a file only goes through after Claude has read the lines as text, and to copy something exactly it is told to do that first; a file only comes as an image when that clearly costs fewer tokens; and if Claude then reads the text too often after all, the part switches itself off.',
+                  ),
+                ],
+              ])}
             </Box>,
-            <Text dimColor>
-              {tr(
-                "Proef. Claude krijgt een lang tekstbestand als afbeelding, wat minder tokens kost; om iets letterlijk over te nemen leest het de regels daarna als tekst. Gemeten op Fable; op Opus niet gemeten. Lange uitvoer van opdrachten en de bewaarde chat na het samenvatten blijven alleen op Fable. Meer als afbeelding (staat uit tot je het aanzet, werkt alleen als dit onderdeel aan staat): ook de samenvatting van de chat, een lang antwoord van WebFetch of WebSearch, lange zoekresultaten (Grep), lijsten, zoekresultaten en paginastructuur van koppelingen (MCP) en, bij Fable en Opus, lange uitvoer op Opus komen als afbeelding; dat is niet gemeten en de kans op een verkeerd gelezen teken is groter. Geldt vanaf de volgende opdracht; de tool zelf komt in nieuwe chats. Kan kwaliteit kosten: in een afbeelding kan een teken verkeerd gelezen worden. Dat beperken we: een wijziging in zo'n bestand gaat pas door nadat Claude de regels als tekst heeft gelezen, en om iets letterlijk over te nemen krijgt het de opdracht dat eerst te doen; een bestand komt alleen als afbeelding als dat duidelijk minder tokens kost; en leest Claude daarna te vaak toch de tekst, dan gaat het onderdeel vanzelf uit.",
-                'Trial. Claude gets a long text file as an image, which costs fewer tokens; to copy something exactly it then reads those lines as text. Measured on Fable; not measured on Opus. Long command output and the kept chat after a summary stay on Fable only. More as images (off until you turn it on, works only while this part is on): the summary of the chat, a long WebFetch or WebSearch answer, long search hits (Grep), lists, search results and page structure from connectors (MCP) and, with Fable and Opus, long output on Opus come as images too; that was not measured and a misread character is more likely. Applies from the next command; the tool itself comes in new chats. It can cost quality: in an image a character can be misread. We limit that: a change to such a file only goes through after Claude has read the lines as text, and to copy something exactly it is told to do that first; a file only comes as an image when that clearly costs fewer tokens; and if Claude then reads the text too often after all, the part switches itself off.',
-              )}
-            </Text>,
-            'beeld',
           )}
           {vs &&
-            kaartje(
-              tr(`Samenvatten (autocompact): ${isUit ? 'Claude Code kiest (tokensaver staat uit)' : vensterNaam(vs.keuze)}`, `Compacting (autocompact): ${isUit ? 'Claude Code decides (tokensaver is off)' : vensterNaam(vs.keuze)}`),
+            klap(
+              'venster',
+              tr('Samenvatten (autocompact)', 'Compacting (autocompact)'),
+              isUit ? tr('Claude Code kiest (tokensaver staat uit)', 'Claude Code decides (tokensaver is off)') : vensterNaam(vs.keuze),
               <Box flexDirection="column">
                 <Box>
                   {['', '150000', '200000', '300000', '0'].map(w => (
@@ -5140,21 +5163,31 @@ export const register: Register = on => {
                 </Box>
                 {!['', '150000', '200000', '300000', '0'].includes(vs.keuze) && <Text>{tr(`Eigen getal: ${getal(Number(vs.keuze))}`, `Own number: ${getal(Number(vs.keuze))}`)}</Text>}
                 <Text dimColor>{vensterNuTekst(vs)}</Text>
+                {punten([
+                  [
+                    tr('Wat het doet', 'What it does'),
+                    tr(
+                      "Wordt de chat zo groot, dan vat Claude Code hem samen. Een kleiner venster vat eerder samen: elk verzoek leest dan minder tokens opnieuw en kost minder, maar Claude onthoudt minder letterlijk. Met beeld aan blijft het stuk van voor het samenvatten als bestand leesbaar.",
+                      "When the chat gets this big, Claude Code summarizes it. A smaller window summarizes sooner: each request then reads fewer tokens again and costs less, but Claude remembers less word for word. With image on, the stretch before the summary stays readable as a file.",
+                    ),
+                  ],
+                  [
+                    tr('Automatisch', 'Automatic'),
+                    tr('200.000 als beeld en het geheugenbestand aan staan, anders kiest Claude Code. Een ander getal: /tokensaver venster 250000.', '200,000 when image and the memory file are on, otherwise Claude Code decides. Another number: /tokensaver window 250000.'),
+                  ],
+                  [
+                    tr('Besparing', 'Saving'),
+                    tr("Wat eerder samenvatten bespaart, telt de plugin alleen als zijn venster eerder samenvat dan Claude Code zelf zou doen, berekend tegen de grens die Claude Code had (bij 'Eerder samengevat').", "What summarizing sooner saves is only counted when the plugin's window summarizes before Claude Code itself would, calculated against the limit Claude Code had (under 'Compacted earlier')."),
+                  ],
+                  [tr('Nu in deze chat', 'Now in this chat'), tr("De regel 'Nu in deze chat' geeft de cijfers van Claude Code zelf.", "The line 'Now in this chat' gives Claude Code's own figures.")],
+                ])}
               </Box>,
-              <Text dimColor>
-                {tr(
-                  "Wordt de chat zo groot, dan vat Claude Code hem samen. Een kleiner venster vat eerder samen: elk verzoek leest dan minder tokens opnieuw en kost minder, maar Claude onthoudt minder letterlijk. Met beeld aan blijft het stuk van voor het samenvatten als bestand leesbaar. Automatisch: 200.000 als beeld en het geheugenbestand aan staan, anders kiest Claude Code. Een ander getal: /tokensaver venster 250000. Wat eerder samenvatten bespaart, telt de plugin alleen als zijn venster eerder samenvat dan Claude Code zelf zou doen, berekend tegen de grens die Claude Code had (bij 'Eerder samengevat'). De regel 'Nu in deze chat' geeft de cijfers van Claude Code zelf.",
-                  "When the chat gets this big, Claude Code summarizes it. A smaller window summarizes sooner: each request then reads fewer tokens again and costs less, but Claude remembers less word for word. With image on, the stretch before the summary stays readable as a file. Automatic: 200,000 when image and the memory file are on, otherwise Claude Code decides. Another number: /tokensaver window 250000. What summarizing sooner saves is only counted when the plugin's window summarizes before Claude Code itself would, calculated against the limit Claude Code had (under 'Compacted earlier'). The line 'Now in this chat' gives Claude Code's own figures.",
-                )}
-              </Text>,
-              'venster',
             )}
           {groep(tr('Hulpagents', 'Subagents'))}
-          {kaartje(
-            tr(
-              `Grotere klussen uit handen geven: ${isUit ? 'uit (tokensaver staat uit)' : isBesteedUit === 'opus' ? 'aan Opus 5.6' : isBesteedUit === 'sonnet' ? 'aan Sonnet' : 'uit'}`,
-              `Hand off bigger jobs: ${isUit ? 'off (tokensaver is off)' : isBesteedUit === 'opus' ? 'to Opus 5.6' : isBesteedUit === 'sonnet' ? 'to Sonnet' : 'off'}`,
-            ),
+          {klap(
+            'uitbesteden',
+            tr('Grotere klussen uit handen geven', 'Hand off bigger jobs'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : isBesteedUit === 'opus' ? tr('aan Opus 5.6', 'to Opus 5.6') : isBesteedUit === 'sonnet' ? tr('aan Sonnet', 'to Sonnet') : tr('uit', 'off'),
             <Box flexDirection="column">
               <Box>
                 <Button key="uitbesteden-uit" {...optie(isBesteedUit === '', tr('uit', 'off'))} onPress={() => schrijf('uitbesteden', '')} />
@@ -5164,20 +5197,23 @@ export const register: Register = on => {
               {isBesteedUit === 'opus' && nu.hulpmodel === 'sonnet' && (
                 <Text>{tr('Let op: het model van hulpagents staat op hoogstens Sonnet, dus de klus draait toch op Sonnet.', 'Note: the subagent model is set to at most Sonnet, so the job runs on Sonnet anyway.')}</Text>
               )}
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr('De hoofdchat geeft een klus van meer dan een paar stappen aan een hulpagent en controleert zelf de uitkomst.', 'The main chat hands a job of more than a few steps to a subagent and checks the outcome itself.'),
+                ],
+                [
+                  tr('Kosten', 'Cost'),
+                  tr('In een proef 33% goedkoper met Sonnet; Opus is daarin niet gemeten en kost per token het dubbele van Sonnet.', 'In a trial 33% cheaper with Sonnet; Opus was not measured there and costs twice as much per token as Sonnet.'),
+                ],
+                [tr('Wanneer', 'When'), tr('Geldt voor nieuwe chats.', 'Applies to new chats.')],
+              ])}
             </Box>,
-            <Text dimColor>
-              {tr(
-                'De hoofdchat geeft een klus van meer dan een paar stappen aan een hulpagent en controleert zelf de uitkomst. In een proef 33% goedkoper met Sonnet; Opus is daarin niet gemeten en kost per token het dubbele van Sonnet. Geldt voor nieuwe chats.',
-                'The main chat hands a job of more than a few steps to a subagent and checks the outcome itself. In a trial 33% cheaper with Sonnet; Opus was not measured there and costs twice as much per token as Sonnet. Applies to new chats.',
-              )}
-            </Text>,
-            'uitbesteden',
           )}
-          {kaartje(
-            tr(
-              `Keten (bèta): ${isUit ? 'uit (tokensaver staat uit)' : ketenNu || 'uit'}`,
-              `Chain (beta): ${isUit ? 'off (tokensaver is off)' : ketenNu ? { zuinig: 'sparing', gewoon: 'normal', altijd: 'always', auto: 'auto' }[ketenNu] : 'off'}`,
-            ),
+          {klap(
+            'keten',
+            tr('Keten (bèta)', 'Chain (beta)'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : ketenNu ? { zuinig: 'sparing', gewoon: 'normal', altijd: 'always', auto: 'auto' }[ketenNu] : tr('uit', 'off'),
             <Box flexDirection="column">
               <Box>
                 <Button key="keten-uit" {...optie(!ketenNu, tr('uit', 'off'))} onPress={() => schrijf('keten', '0')} />
@@ -5188,56 +5224,98 @@ export const register: Register = on => {
               <Box>
                 <Button key="keten-auto" {...optie(ketenNu === 'auto', 'auto')} onPress={() => schrijf('keten', 'auto')} />
               </Box>
+              {wachtKeten && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr(
+                    'Bèta. Het hoofdmodel leest, kiest en keurt; goedkope Haiku-hulpagents schrijven. Vier doen tegelijk het voorwerk en een toets, het hoofdmodel kiest op één beeld, daarna bouwen ze in delen tegelijk tot de toets goed is. Het hoofdmodel keurt alleen wat fout blijft.',
+                    'Beta. The main model reads, chooses and judges; cheap Haiku subagents write. Four do the groundwork and a test at once, the main model chooses on one image, then they build in parts at once until the test passes. The main model judges only what still fails.',
+                  ),
+                ],
+                [
+                  tr('Standen', 'Modes'),
+                  tr(
+                    'Zuinig: alleen werk met meerdere bestanden of veel eisen. Gewoon: alles boven een paar regels. Altijd: al het schrijfwerk. Auto: geen vaste grens; het model weegt per klus of de keten loont (losse delen, een toets die het nakijkt, groot genoeg voor vier hulpagents); nog niet gemeten. Het model beoordeelt zelf hoe zwaar het werk is.',
+                    'Sparing: only work across several files or many requirements. Normal: anything above a few lines. Always: all writing work. Auto: no fixed threshold; the model weighs per job whether the chain pays (independent parts, a test that checks it, large enough for four subagents); not measured yet. The model judges itself how heavy the work is.',
+                  ),
+                ],
+                [
+                  tr('Let op', 'Note'),
+                  tr(
+                    'Staat de keten aan, dan vervalt de zin van "Uitbesteden" en telt een goedkoper hulpmodel niet als besparing. Telt niet mee in de besparing of de afrekening: een goedkoper model is geen winst van de plugin.',
+                    'While the chain is on, the sentence of "Handing work off" is dropped and a cheaper subagent model does not count as a saving. Not counted in the saving or the bill: a cheaper model is no gain of the plugin.',
+                  ),
+                ],
+                [tr('Logboek', 'Log'), tr('Gelogd in keten.jsonl.', 'Logged in keten.jsonl.')],
+                [tr('Wanneer', 'When'), tr('Geldt voor nieuwe chats.', 'Applies to new chats.')],
+              ])}
             </Box>,
-            <Box flexDirection="column">
-            <Text dimColor>
-              {tr(
-                'Bèta. Het hoofdmodel leest, kiest en keurt; goedkope Haiku-hulpagents schrijven. Vier doen tegelijk het voorwerk en een toets, het hoofdmodel kiest op één beeld, daarna bouwen ze in delen tegelijk tot de toets goed is. Het hoofdmodel keurt alleen wat fout blijft. Zuinig: alleen werk met meerdere bestanden of veel eisen. Gewoon: alles boven een paar regels. Altijd: al het schrijfwerk. Auto: geen vaste grens; het model weegt per klus of de keten loont (losse delen, een toets die het nakijkt, groot genoeg voor vier hulpagents); nog niet gemeten. Het model beoordeelt zelf hoe zwaar het werk is. Staat de keten aan, dan vervalt de zin van "Uitbesteden" en telt een goedkoper hulpmodel niet als besparing. Telt niet mee in de besparing of de afrekening: een goedkoper model is geen winst van de plugin. Gelogd in keten.jsonl. Geldt voor nieuwe chats.',
-                'Beta. The main model reads, chooses and judges; cheap Haiku subagents write. Four do the groundwork and a test at once, the main model chooses on one image, then they build in parts at once until the test passes. The main model judges only what still fails. Sparing: only work across several files or many requirements. Normal: anything above a few lines. Always: all writing work. Auto: no fixed threshold; the model weighs per job whether the chain pays (independent parts, a test that checks it, large enough for four subagents); not measured yet. The model judges itself how heavy the work is. While the chain is on, the sentence of "Handing work off" is dropped and a cheaper subagent model does not count as a saving. Not counted in the saving or the bill: a cheaper model is no gain of the plugin. Logged in keten.jsonl. Applies to new chats.',
-              )}
-            </Text>
-            {wachtKeten && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
-            </Box>,
-            'keten',
           )}
-          {kaartje(
-            tr(`Eén controle per bouw: ${isUit ? 'uit (tokensaver staat uit)' : isEenControle === 'auto' ? 'auto' : isEenControle ? 'aan' : 'uit'}`, `One review per build: ${isUit ? 'off (tokensaver is off)' : isEenControle === 'auto' ? 'auto' : isEenControle ? 'on' : 'off'}`),
+          {klap(
+            'controle',
+            tr('Eén controle per bouw', 'One review per build'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : isEenControle === 'auto' ? tr('auto', 'auto') : isEenControle ? tr('aan', 'on') : tr('uit', 'off'),
             <Box flexDirection="column">
               <Box>
                 <Button key="eencontrole-aan" {...optie(isEenControle === '1', tr('aan', 'on'))} onPress={() => schrijf('eencontrole', '1')} />
                 <Button key="eencontrole-auto" {...optie(isEenControle === 'auto', 'auto')} onPress={() => schrijf('eencontrole', 'auto')} />
                 <Button key="eencontrole-uit" {...optie(!isEenControle, tr('uit', 'off'))} onPress={() => schrijf('eencontrole', '0')} />
               </Box>
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr('De hoofdchat plant bij gebouwd werk één onafhankelijke controle in plaats van meerdere achter elkaar.', 'For built work the main chat plans one independent review instead of several in a row.'),
+                ],
+                [
+                  tr('Kosten', 'Cost'),
+                  tr('In een proef vond een tweede controle niets meer; tweede en latere controles waren ongeveer $276 per week.', 'In a trial a second review found nothing more; second and later reviews were about $276 a week.'),
+                ],
+                [tr('Wanneer', 'When'), tr('Geldt voor nieuwe chats; bestaande workflow-scripts veranderen niet.', 'Applies to new chats; existing workflow scripts do not change.')],
+                [
+                  tr('Auto', 'Auto'),
+                  tr(
+                    'Claude schat het per bouw zelf in: klein werk met weinig risico krijgt geen aparte controle, gewoon bouwwerk één, en werk met groot risico (geld, beveiliging, gegevens die weg kunnen raken) een tweede erbij. Auto is nog niet gemeten.',
+                    'Claude judges it per build: small, low-risk work gets no separate review, normal build work one, and high-risk work (money, security, data that can be lost) a second one. Auto has not been measured yet.',
+                  ),
+                ],
+              ])}
             </Box>,
-            <Text dimColor>
-              {tr(
-                'De hoofdchat plant bij gebouwd werk één onafhankelijke controle in plaats van meerdere achter elkaar. In een proef vond een tweede controle niets meer; tweede en latere controles waren ongeveer $276 per week. Geldt voor nieuwe chats; bestaande workflow-scripts veranderen niet. Auto: Claude schat het per bouw zelf in: klein werk met weinig risico krijgt geen aparte controle, gewoon bouwwerk één, en werk met groot risico (geld, beveiliging, gegevens die weg kunnen raken) een tweede erbij. Auto is nog niet gemeten.',
-                'For built work the main chat plans one independent review instead of several in a row. In a trial a second review found nothing more; second and later reviews were about $276 a week. Applies to new chats; existing workflow scripts do not change. Auto: Claude judges it per build: small, low-risk work gets no separate review, normal build work one, and high-risk work (money, security, data that can be lost) a second one. Auto has not been measured yet.',
-              )}
-            </Text>,
-            'controle',
           )}
-          {kaartje(
-            tr(`Zuinige instructie op denkniveau max: ${isUit ? 'uit (tokensaver staat uit)' : isToernooi ? 'aan' : 'uit'}`, `Lean instruction at thinking level max: ${isUit ? 'off (tokensaver is off)' : isToernooi ? 'on' : 'off'}`),
+          {klap(
+            'toernooi',
+            tr('Zuinige instructie op denkniveau max', 'Lean instruction at thinking level max'),
+            isUit ? tr('uit (tokensaver staat uit)', 'off (tokensaver is off)') : isToernooi ? tr('aan', 'on') : tr('uit', 'off'),
             <Box flexDirection="column">
               <Box>
                 <Button key="toernooizin-aan" {...optie(isToernooi, tr('aan', 'on'))} onPress={() => schrijf('toernooizin', '1')} />
                 <Button key="toernooizin-uit" {...optie(!isToernooi, tr('uit', 'off'))} onPress={() => schrijf('toernooizin', '0')} />
               </Box>
+              {wachtToernooi && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr('Staat de hoofdchat op denkniveau max, dan krijgt die een korte extra instructie: zo diep denken als de taak vraagt en alleen schrijven wat nodig is.', 'When the main chat is at thinking level max, it gets a short extra instruction: think only as deeply as the task needs and write only what is needed.'),
+                ],
+                [
+                  tr('Gemeten', 'Measured'),
+                  tr('Gemeten op 50 programmeertaken met Opus 5.6 op max (plugin 0.60.5): ruim de helft goedkoper dan met de plugin alleen, en alle 50 opgelost, net als zonder de instructie.', 'Measured on 50 programming tasks with Opus 5.6 at max (plugin 0.60.5): more than half cheaper than with the plugin alone, and all 50 solved, as without the instruction.'),
+                ],
+                [
+                  tr('Alleen op max', 'Only at max'),
+                  tr('Op denkniveau middel gaf hij geen meetbare winst; daarom alleen op max.', 'At thinking level medium it gave no measurable gain, so max only.'),
+                ],
+                [
+                  tr('Wanneer', 'When'),
+                  tr('Geldt vanaf je volgende bericht; bij het eerste bericht van een chat gaat de plugin uit van het denkniveau van de vorige chat.', 'Applies from your next message; for the first message of a chat the plugin assumes the thinking level of the previous chat.'),
+                ],
+              ])}
             </Box>,
-            <Box flexDirection="column">
-            <Text dimColor>
-              {tr(
-                'Staat de hoofdchat op denkniveau max, dan krijgt die een korte extra instructie: zo diep denken als de taak vraagt en alleen schrijven wat nodig is. Gemeten op 50 programmeertaken met Opus 5.6 op max (plugin 0.60.5): ruim de helft goedkoper dan met de plugin alleen, en alle 50 opgelost, net als zonder de instructie. Op denkniveau middel gaf hij geen meetbare winst; daarom alleen op max. Geldt vanaf je volgende bericht; bij het eerste bericht van een chat gaat de plugin uit van het denkniveau van de vorige chat.',
-                'When the main chat is at thinking level max, it gets a short extra instruction: think only as deeply as the task needs and write only what is needed. Measured on 50 programming tasks with Opus 5.6 at max (plugin 0.60.5): more than half cheaper than with the plugin alone, and all 50 solved, as without the instruction. At thinking level medium it gave no measurable gain, so max only. Applies from your next message; for the first message of a chat the plugin assumes the thinking level of the previous chat.',
-              )}
-            </Text>
-            {wachtToernooi && <Text dimColor>{tr('Wacht op de tekst van de server; die komt bij de volgende verbinding met tegoed.', 'Waiting for the text from the server; it comes with the next connection while there is credit.')}</Text>}
-            </Box>,
-            'toernooi',
           )}
-          {kaartje(
-            tr(`Model van hulpagents: ${naamModel(nu.hulpmodel)}`, `Subagent model: ${naamModel(nu.hulpmodel)}`),
+          {klap(
+            'hulpmodel',
+            tr('Model van hulpagents', 'Subagent model'),
+            naamModel(nu.hulpmodel),
             <Box flexDirection="column">
               <Box>
                 {keuze('hulpmodel', [
@@ -5254,12 +5332,13 @@ export const register: Register = on => {
                   )}
                 </Text>
               )}
+              {punten([[tr('Gemeten', 'Measured'), tr('Nalezen ging in een proef op Sonnet even goed als op Opus; groot werk is niet gemeten.', 'In a trial, reviewing went as well on Sonnet as on Opus; big work was not measured.')]])}
             </Box>,
-            <Text dimColor>{tr('Nalezen ging in een proef op Sonnet even goed als op Opus; groot werk is niet gemeten.', 'In a trial, reviewing went as well on Sonnet as on Opus; big work was not measured.')}</Text>,
-            'hulpmodel',
           )}
-          {kaartje(
-            tr(`Denkniveau van hulpagents: ${naamDenk(nu.hulpdenken)}`, `Subagent thinking level: ${naamDenk(nu.hulpdenken)}`),
+          {klap(
+            'denk',
+            tr('Denkniveau van hulpagents', 'Subagent thinking level'),
+            naamDenk(nu.hulpdenken),
             <Box flexDirection="column">
               <Box>
                 {keuze('hulpdenken', [
@@ -5268,29 +5347,87 @@ export const register: Register = on => {
                   ['low', naamDenk('low')],
                 ])}
               </Box>
+              {punten([[tr('Gemeten', 'Measured'), tr('Laag gaf bij korte taken 37% minder uitvoer dan hoog, met dezelfde antwoorden. Zwaar werk is niet getest.', 'On short tasks low gave 37% less output than high, with the same answers. Heavy work was not tested.')]])}
             </Box>,
-            <Text dimColor>{tr('Laag gaf bij korte taken 37% minder uitvoer dan hoog, met dezelfde antwoorden. Zwaar werk is niet getest.', 'On short tasks low gave 37% less output than high, with the same answers. Heavy work was not tested.')}</Text>,
-            'denk',
           )}
-          {kaartje(
-            tr('Geavanceerd', 'Advanced'),
-            <Text dimColor>
-              {tr(
-                'Alle instellingen van de tabel voor dit programma en model. Een wijziging geldt alleen hier; "Terug naar standaard" haalt haar weg.',
-                'All settings of the table for this program and model. A change applies here only; "Back to default" removes it.',
-              )}
-            </Text>,
+          {groep(tr('Overig', 'Other'))}
+          {klap(
+            'taal',
+            'Taal / Language',
+            taalNu === 'en' ? 'English' : 'Nederlands',
             <Box flexDirection="column">
-              {[...new Set(Object.values(instellingen()).map(s => s.groep))].map(g => (
-                <Box key={`adv-groep-${g}`} flexDirection="column">
-                  {groep(({ beeld: tr('Beeld', 'Image'), uitvoer: tr('Uitvoer', 'Output'), samenvatting: tr('Samenvatting', 'Summary'), keten: tr('Keten', 'Chain'), warmhouden: tr('Warmhouden', 'Keep warm'), kaart: tr('Kaart', 'Map'), model: tr('Model', 'Model') } as Record<string, string>)[g] ?? g)}
-                  {Object.keys(instellingen())
-                    .filter(k => instellingen()[k].groep === g)
-                    .map(k => tabelRij(k))}
-                </Box>
-              ))}
+              <Box>
+                {(
+                  [
+                    ['nl', 'Nederlands'],
+                    ['en', 'English'],
+                  ] as const
+                ).map(([w, l]) => (
+                  <Button
+                    key={`taal-${w}`}
+                    {...optie(taalNu === w, l)}
+                    onPress={async () => {
+                      try {
+                        await $.fs.write(await taalPad($), w)
+                        zetTaal(w)
+                        await ververs($).catch(() => false)
+                      } catch {
+                        $.ui.toast(tr('Omzetten is niet gelukt.', 'The change did not work.'))
+                      }
+                      await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                    }}
+                  />
+                ))}
+              </Box>
+              {punten([
+                [
+                  tr('Waar het geldt', 'Where it applies'),
+                  tr(
+                    `De taal van dit paneel, de meldingen en /tokensaver.${isTaalGekozen ? '' : ' Nog niet gekozen: volgt de taal van Claude Code (language in ~/.claude/settings.json), anders Engels.'}`,
+                    `The language of this panel, the messages and /tokensaver.${isTaalGekozen ? '' : ' Not chosen yet: follows Claude Code\'s language (language in ~/.claude/settings.json), otherwise English.'}`,
+                  ),
+                ],
+              ])}
             </Box>,
+          )}
+          {klap(
+            'autobijwerken',
+            tr('Automatisch bijwerken', 'Automatic updates'),
+            isAutoAan ? tr('aan', 'on') : tr('uit', 'off'),
+            <Box flexDirection="column">
+              {isAutoAan ? <Text>{tr('Claude Code haalt een nieuwe versie zelf op bij het starten.', 'Claude Code fetches a new version itself at startup.')}</Text> : <Box>{autoKnop}</Box>}
+              {punten([
+                [
+                  tr('Wat het doet', 'What it does'),
+                  tr(
+                    'Zet in je eigen instellingen van Claude Code (~/.claude/settings.json) dat deze plugin bij het starten wordt bijgewerkt. Verder verandert er niets in dat bestand.',
+                    'Sets in your own Claude Code settings (~/.claude/settings.json) that this plugin is updated at startup. Nothing else in that file changes.',
+                  ),
+                ],
+                [tr('Uitzetten', 'Turn off'), tr('/plugin, Marketplaces, tokensaver-ai.', '/plugin, Marketplaces, tokensaver-ai.')],
+              ])}
+            </Box>,
+          )}
+          {klap(
             'geavanceerd',
+            tr('Geavanceerd', 'Advanced'),
+            '',
+            <Box flexDirection="column">
+              {punten([
+                [tr('Wat het doet', 'What it does'), tr('Alle instellingen van de tabel voor dit programma en model.', 'All settings of the table for this program and model.')],
+                [tr('Wijzigen', 'Changing'), tr('Een wijziging geldt alleen hier; "Terug naar standaard" haalt haar weg.', 'A change applies here only; "Back to default" removes it.')],
+              ])}
+              {[...new Set(Object.values(instellingen()).map(s => s.groep))].map(g => {
+                const sleutels = Object.keys(instellingen()).filter(k => instellingen()[k].groep === g)
+
+                return klap(
+                  `adv-${g}`,
+                  (({ beeld: tr('Beeld', 'Image'), uitvoer: tr('Uitvoer', 'Output'), samenvatting: tr('Samenvatting', 'Summary'), keten: tr('Keten', 'Chain'), warmhouden: tr('Warmhouden', 'Keep warm'), kaart: tr('Kaart', 'Map'), model: tr('Model', 'Model') } as Record<string, string>)[g] ?? g),
+                  tr(`${sleutels.length} ${sleutels.length === 1 ? 'instelling' : 'instellingen'}`, `${sleutels.length} ${sleutels.length === 1 ? 'setting' : 'settings'}`),
+                  <Box flexDirection="column">{sleutels.map(k => tabelRij(k))}</Box>,
+                )
+              })}
+            </Box>,
           )}
         </Box>
       )
@@ -5422,10 +5559,16 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {kop}
-          <Text bold>{tr('Waarom een tweede abonnement', 'Why a second subscription')}</Text>
-          {uitleg.map((z, i) => (
-            <Text key={`uitleg-${i}`}>{z}</Text>
-          ))}
+          {klap(
+            'tweede',
+            tr('Waarom een tweede abonnement', 'Why a second subscription'),
+            '',
+            <Box flexDirection="column">
+              {uitleg.map((z, i) => (
+                <Text key={`tweede-${i}`}>{z}</Text>
+              ))}
+            </Box>,
+          )}
           <Text dimColor>{bronRegel()}</Text>
           <Box marginTop={1} flexDirection="column">
             <Text bold>{tr('Accounts', 'Accounts')}</Text>
@@ -5612,24 +5755,31 @@ export const register: Register = on => {
             ),
           )}
           {x.dagen > 0 &&
-            kaartje(
+            klap(
+              'model',
               tr(`Model van de hoofdchat, laatste ${x.dagen} dagen`, `Main chat model, last ${x.dagen} days`),
+              '',
               <Box flexDirection="column">
                 {Object.entries(x.hoofdModel)
                   .sort((p, q) => q[1].usd - p[1].usd)
                   .map(([m, h]) => rij(`hm-${m}`, m.replace(/^claude-/, ''), tr(`${usd(h.usd)} · ${h.n} verzoeken`, `${usd(h.usd)} · ${h.n} requests`)))}
                 {rij('hm-niet', tr('Gescheeld door je keuze', 'Saved by your choice'), tr(`${usd(x.hoofdNietFable)} (niet op Fable gedraaid)`, `${usd(x.hoofdNietFable)} (not run on Fable)`))}
                 {rij('hm-als', tr('Nog te halen', 'Still to gain'), tr(`${usd(x.hoofdAlsOpus)} (als Fable-chats op Opus 5.6 liepen)`, `${usd(x.hoofdAlsOpus)} (if Fable chats ran on Opus 5.6)`))}
-                <Text dimColor>
-                  {tr(
-                    'Berekend: dezelfde tokens tegen twee prijzen, API-waarde. Je eigen keuze, nergens bij de besparing geteld. Een ander model schrijft niet dezelfde tokens en vindt niet dezelfde fouten.',
-                    'Calculated: the same tokens at two prices, API value. Your own choice, not counted in the saving anywhere. Another model does not write the same tokens and does not find the same bugs.',
-                  )}
-                </Text>
+                {punten([
+                  [
+                    tr('Berekend', 'Calculated'),
+                    tr(
+                      'dezelfde tokens tegen twee prijzen, API-waarde. Je eigen keuze, nergens bij de besparing geteld. Een ander model schrijft niet dezelfde tokens en vindt niet dezelfde fouten.',
+                      'the same tokens at two prices, API value. Your own choice, not counted in the saving anywhere. Another model does not write the same tokens and does not find the same bugs.',
+                    ),
+                  ],
+                ])}
               </Box>,
             )}
-          {kaartje(
+          {klap(
+            'onderdeel',
             tr('Bespaard per onderdeel (totaal, API-waarde)', 'Saved per part (total, API value)'),
+            '',
             <Box flexDirection="column">
               {ONDERDELEN.map(([k, naam]) => rij(`deel-${k}`, tr(naam, ONDERDEEL_EN[k] ?? naam), [usd(sb.totaal.onderdeel[k] ?? 0), deelErbij(k)].filter(Boolean).join(' · ')))}
               {(sb.totaal.schatting[GESCHAT] ?? 0) > 0 && rij('deel-geschat', tr('Lager denkniveau', 'Lower thinking level'), tr(`${usd(sb.totaal.schatting[GESCHAT] ?? 0)} (geschat, nergens meegeteld)`, `${usd(sb.totaal.schatting[GESCHAT] ?? 0)} (estimated, not counted anywhere)`))}
@@ -5646,20 +5796,27 @@ export const register: Register = on => {
                     `${usd(sb.totaal.schatting[GESCHAT_FABLE] ?? 0)} (calculated, not counted anywhere; last 7 days ${usd(sb.week.schatting[GESCHAT_FABLE] ?? 0)})`,
                   ),
                 )}
-              {(sb.totaal.schatting[GESCHAT_FABLE] ?? 0) > 0 && (
-                <Text dimColor>
-                  {tr(
-                    'Van Fable afgehaald: wat hulpagents op een goedkoper model op Fable hadden gekost terwijl de hoofdchat op Fable liep. Dat verbruik drukt niet meer op je Fable-budget.',
-                    'Taken off Fable: what subagents on a cheaper model would have cost on Fable while the main chat ran on Fable. That usage no longer weighs on your Fable budget.',
-                  )}
-                </Text>
-              )}
-              <Text dimColor>{tr('Niet te tellen: een controle per bouw (wat niet gebeurde laat geen spoor na).', 'Cannot be counted: one review per build (what did not happen leaves no trace).')}</Text>
+              {punten([
+                ...((sb.totaal.schatting[GESCHAT_FABLE] ?? 0) > 0
+                  ? [
+                      [
+                        tr('Van Fable afgehaald', 'Taken off Fable'),
+                        tr(
+                          'wat hulpagents op een goedkoper model op Fable hadden gekost terwijl de hoofdchat op Fable liep. Dat verbruik drukt niet meer op je Fable-budget.',
+                          'what subagents on a cheaper model would have cost on Fable while the main chat ran on Fable. That usage no longer weighs on your Fable budget.',
+                        ),
+                      ] as [string, string],
+                    ]
+                  : []),
+                [tr('Niet te tellen', 'Cannot be counted'), tr('een controle per bouw (wat niet gebeurde laat geen spoor na).', 'one review per build (what did not happen leaves no trace).')],
+              ])}
             </Box>,
           )}
           {x.modellen.length > 0 &&
-            kaartje(
+            klap(
+              'prijzen',
               tr(`Prijzen per miljoen tokens (${PRIJSDATUM})`, `Prices per million tokens (${PRIJSDATUM})`),
+              '',
               <Box flexDirection="column">
                 {prijsRegels(x.modellen).map(r => (
                   <Text key={`prijs-${r}`} dimColor>
@@ -5672,128 +5829,105 @@ export const register: Register = on => {
       )
     }
 
+    const bedragen: [string, string | RenderChildren][] = []
+    if (pvWaar) {
+      bedragen.push([
+        tr('Waar het verschil per verzoek zit (gemeten)', 'Where the difference per request lies (measured)'),
+        <Box flexDirection="column">
+          {pvWaar.map(w => (
+            <Box key={`waar-${w.k}`}>
+              <Box width={44}>
+                <Text>{tr(WAAR_NAAM[w.k][0], WAAR_NAAM[w.k][1])}</Text>
+              </Box>
+              <Text>{`${dollar(w.usd)} · ${tokens(w.voor)} → ${tokens(w.na)} ${tr('tokens per verzoek', 'tokens per request')}`}</Text>
+            </Box>
+          ))}
+          {pvHulp && (
+            <Text>
+              {tr(`Hulpagents deden ${pvHulp.voor}% van de verzoeken vóór de plugin en ${pvHulp.na}% sindsdien.`, `Subagents made ${pvHulp.voor}% of the requests before the plugin and ${pvHulp.na}% since.`)}
+            </Text>
+          )}
+          <Text>
+            {tr(
+              'Hetzelfde verschil, opgesplitst naar soort tokens. Op nieuw in de context werken de kaart, ingekorte uitvoer, beeld en warmhouden; op de context eerder samenvatten; op wat de AI schrijft een lager denkniveau. Ander werk verandert ze ook.',
+              'The same difference, split by kind of token. The map, shortened output, image reading and keeping the cache warm act on what is new in the context; compacting earlier on the context; a lower thinking level on what the AI writes. Other work changes them too.',
+            )}
+          </Text>
+        </Box>,
+      ])
+    }
+    bedragen.push([
+      tr('Live geteld', 'Counted live'),
+      tr(
+        'tokensaver-techniek is wat tokensaver bij elk verzoek zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden); eerder samenvatten zit erin en is per verzoek berekend. Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
+        "tokensaver's technique is what tokensaver itself demonstrably left out with each request (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm); compacting earlier is in it and is calculated per request. Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
+      ),
+    ])
+    if (vensterExtra >= 0.005) {
+      bedragen.push([
+        tr('Eerder samenvatten, achteraf berekend', 'Compacting earlier, calculated afterwards'),
+        tr(
+          `tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live; alleen dat deel telt voor de 5%.`,
+          `tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique; only that part counts for the 5%.`,
+        ),
+      ])
+    }
+    bedragen.push([
+      tr('API-waarde', 'API value'),
+      tr('wat het via de API had gekost.', 'what it would have cost through the API.'),
+    ])
+    if (isOmgerekend) {
+      bedragen.push([
+        tr('"Evenveel als N% van één weeklimiet"', '"As much as N% of one weekly limit"'),
+        tr(
+          'zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
+          'that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
+        ),
+      ])
+    }
+    if (erbij(sb.totaal) !== '') {
+      bedragen.push([
+        tr('Daarnaast, niet meegeteld', 'Besides, not counted'),
+        tr(
+          `${erbij(sb.totaal).slice(2)}. Geschat: hulpagents die de AI zelf op een goedkoper model zette. Van Fable afgehaald: hulpagents tegen Fable-prijs. Die twee overlappen, dus niet optellen.`,
+          `${erbij(sb.totaal).slice(2)}. Estimated: subagents the AI itself put on a cheaper model. Taken off Fable: subagents at Fable's price. Those two overlap, so do not add them up.`,
+        ),
+      ])
+    }
+    if (pvTekst) {
+      bedragen.push([tr('Kosten per verzoek', 'Cost per request'), `${pvTekst}.`])
+      bedragen.push([
+        tr('Het grote bedrag', 'The large amount'),
+        tr(
+          `wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer, van alle accounts samen (een chatlog zegt niet van welk account het is).${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''}`,
+          `what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer, of all accounts together (a chat log does not say which account it is).${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''}`,
+        ),
+      ])
+      bedragen.push([
+        tr('Rest van het verschil', 'Rest of the difference'),
+        tr(
+          'wat overblijft na de live getelde en achteraf berekende delen. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos.',
+          'what is left after the parts counted live and calculated afterwards. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself.',
+        ),
+      ])
+      bedragen.push([
+        tr('Vergelijking', 'Comparison'),
+        tr(
+          'Een vergelijking, geen gecontroleerde test: het werk verschilt tussen de twee periodes, en een taak kan meer of minder verzoeken kosten dan vroeger, dus per taak kan het verschil anders uitvallen. De 5% gaat er niet over.',
+          'A comparison, not a controlled test: the work differs between the two periods, and a task can take more or fewer requests than before, so per task the difference can come out otherwise. The 5% is not about it.',
+        ),
+      ])
+    }
+
     return (
       <Box flexDirection="column">
         {kop}
         {nodeLet}
         {tegoedLet}
-        {kaartje(
-          tr(`Bespaard${sb.sinds ? ` sinds ${datum(sb.sinds)}` : ''}`, `Saved${sb.sinds ? ` since ${datum(sb.sinds)}` : ''}`),
-          <Box flexDirection="column">
-            <Box flexDirection="column">
-              <Text size="title" weight="bold" bold color="success">
-                {delen(sb.totaal.eigen)[0]}
-              </Text>
-              <Text dimColor>{[tr('aantoonbaar door tokensaver, live geteld', 'demonstrably by tokensaver, counted live') + ((sb.totaal.onderdeel.venster ?? 0) >= 0.005 ? tr(' (samenvatten berekend)', ' (compacting calculated)') : ''), delen(sb.totaal.eigen)[1]].filter(Boolean).join(' · ')}</Text>
-            </Box>
-            {pv && pvVerschil > 0 && (
-              <Box marginTop={1} flexDirection="column">
-                <Text dimColor>{tr('Alle accounts op deze computer samen:', 'All accounts on this computer together:')}</Text>
-                {regel('b-zonder', tr('Zonder plugin', 'Without the plugin'), tr('berekend · 100%', 'calculated · 100%'), dollar(pvZonder))}
-                {regel('b-betaald', tr('Echt betaald', 'Really paid'), tr(`gemeten · ${vanZonder(pvBetaald)}`, `measured · ${vanZonder(pvBetaald)}`), dollar(pvBetaald))}
-                {regel('b-verschil', tr('Verschil', 'Difference'), vanZonder(pvVerschil), dollar(pvVerschil))}
-              </Box>
-            )}
-            <Box marginTop={1} flexDirection="column">
-              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, pv && pvVerschil > 0 && !isMeerDanVerschil ? `${soort} · ${vanZonder(v)}` : soort, dollar(v))))}
-              {isMeerDanVerschil && (
-                <Text dimColor>
-                  {tr(
-                    'Deze delen zijn samen groter dan het verschil hierboven. Ze zijn per ingreep geteld of berekend; het verschil is een gemiddelde per verzoek. Daarom staat er geen percentage bij.',
-                    'Together these parts are larger than the difference above. They are counted or calculated per action; the difference is an average per request. So no percentage is shown.',
-                  )}
-                </Text>
-              )}
-              {pv && pvVerschil > 0 && rest >= 0.005 && (
-                <Text dimColor>
-                  {tr(
-                    'Niet geteld: wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk is niet te zeggen.',
-                    'Not counted: what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
-                  )}
-                </Text>
-              )}
-            </Box>
-            <Box marginTop={1} flexDirection="column">
-              {(
-                [
-                  ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), periode(sb.week, true)],
-                  ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), periode(sb.vandaag, false)],
-                ] as [string, string, [string, string]][]
-              ).map(([k, l, [groot, klein]]) => regel(k, l, klein, groot))}
-              {pv && regel('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), pv.van, pv.kop, 'success')}
-            </Box>
-          </Box>,
-          <Box flexDirection="column">
-            {pvWaar && (
-              <Box flexDirection="column" marginBottom={1}>
-                <Text>{tr('Waar het verschil per verzoek zit (gemeten)', 'Where the difference per request lies (measured)')}</Text>
-                {pvWaar.map(w => (
-                  <Box key={`waar-${w.k}`}>
-                    <Box width={44}>
-                      <Text>{tr(WAAR_NAAM[w.k][0], WAAR_NAAM[w.k][1])}</Text>
-                    </Box>
-                    <Text>{`${dollar(w.usd)} · ${tokens(w.voor)} → ${tokens(w.na)} ${tr('tokens per verzoek', 'tokens per request')}`}</Text>
-                  </Box>
-                ))}
-                {pvHulp && (
-                  <Text dimColor>
-                    {tr(`Hulpagents deden ${pvHulp.voor}% van de verzoeken vóór de plugin en ${pvHulp.na}% sindsdien.`, `Subagents made ${pvHulp.voor}% of the requests before the plugin and ${pvHulp.na}% since.`)}
-                  </Text>
-                )}
-                <Text dimColor>
-                  {tr(
-                    'Hetzelfde verschil, opgesplitst naar soort tokens. Op nieuw in de context werken de kaart, ingekorte uitvoer, beeld en warmhouden; op de context eerder samenvatten; op wat de AI schrijft een lager denkniveau. Ander werk verandert ze ook.',
-                    'The same difference, split by kind of token. The map, shortened output, image reading and keeping the cache warm act on what is new in the context; compacting earlier on the context; a lower thinking level on what the AI writes. Other work changes them too.',
-                  )}
-                </Text>
-              </Box>
-            )}
-            <Text dimColor>
-              {tr(
-                'Live geteld: tokensaver-techniek is wat tokensaver bij elk verzoek zelf aantoonbaar wegliet (kaart, ingekorte uitvoer, zuinige browser, korter begin, beeld, warmhouden); eerder samenvatten zit erin en is per verzoek berekend. Je instellingen is wat je bespaart doordat je hulpagents een goedkoper model gaf. De 5% gaat alleen over de techniek.',
-                "Counted live: tokensaver's technique is what tokensaver itself demonstrably left out with each request (map, shortened output, lean browser, shorter start, image reading, keeping the cache warm); compacting earlier is in it and is calculated per request. Your settings is what you save because you gave subagents a cheaper model. The 5% is only about the technique.",
-              )}
-            </Text>
-            {vensterExtra >= 0.005 && (
-              <Text dimColor>
-                {tr(
-                  `Eerder samenvatten, achteraf berekend: tokensaver laat een chat eerder samenvatten, zodat elk verzoek een kleinere context meestuurt. Vóór de plugin vatte Claude Code pas samen bij ${drempelTekst(pvRuw) || 'een grotere context'} (gemeten in je eigen chats). Over je chats sinds ${datum(sb.sinds)} is berekend wat elk verzoek met de grotere context meer had gekost, min wat de extra samenvattingen kostten: ${dollar(vensterTerug)}. Daarvan telde de techniek ${dollar(vensterTerug - vensterExtra)} al live; alleen dat deel telt voor de 5%.`,
-                  `Compacting earlier, calculated afterwards: tokensaver has a chat compacted earlier, so every request sends a smaller context. Before the plugin Claude Code only compacted at ${drempelTekst(pvRuw) || 'a larger context'} (measured in your own chats). Over your chats since ${datum(sb.sinds)} it is calculated what each request would have cost more with the larger context, minus what the extra compactions cost: ${dollar(vensterTerug)}. ${dollar(vensterTerug - vensterExtra)} of that was already counted live in the technique; only that part counts for the 5%.`,
-                )}
-              </Text>
-            )}
-            <Text dimColor>
-              {isOmgerekend
-                ? tr(
-                    'API-waarde: wat het via de API had gekost. "Evenveel als N% van één weeklimiet": zoveel van één weeklimiet van je abonnement is dat bedrag. Dat is geen besparingspercentage.',
-                    'API value: what it would have cost through the API. "As much as N% of one weekly limit": that is how much of one weekly limit of your subscription the amount is. It is not a percentage saved.',
-                  )
-                : tr('API-waarde: wat het via de API had gekost.', 'API value: what it would have cost through the API.')}
-            </Text>
-            {erbij(sb.totaal) !== '' && (
-              <Text dimColor>
-                {tr(
-                  `Daarnaast, niet meegeteld: ${erbij(sb.totaal).slice(2)}. Geschat: hulpagents die de AI zelf op een goedkoper model zette. Van Fable afgehaald: hulpagents tegen Fable-prijs. Die twee overlappen, dus niet optellen.`,
-                  `Besides, not counted: ${erbij(sb.totaal).slice(2)}. Estimated: subagents the AI itself put on a cheaper model. Taken off Fable: subagents at Fable's price. Those two overlap, so do not add them up.`,
-                )}
-              </Text>
-            )}
-            {pvTekst && (
-              <Text dimColor>
-                {tr(
-                  `Kosten per verzoek: ${pvTekst}. Het grote bedrag: wat één verzoek gemiddeld kostte in de 3 weken vóór de plugin en sindsdien, maal je verzoeken sindsdien, uit je eigen chats op deze computer, van alle accounts samen (een chatlog zegt niet van welk account het is).${pvVerschil > 0 ? ` Over je ${pvRuw?.na.verzoeken ?? 0} verzoeken sindsdien is dat ${dollar(pvVerschil)} API-waarde minder.` : ''} Rest van het verschil: wat overblijft na de live getelde en achteraf berekende delen. Daarin zit wat tokensaver per verzoek niet kan tellen (één controle per bouw, de aanwijzingen over hulpagents, een lager denkniveau), maar ook ander werk, kortere chats en wat de AI zelf koos. Een vergelijking, geen gecontroleerde test: het werk verschilt tussen de twee periodes, en een taak kan meer of minder verzoeken kosten dan vroeger, dus per taak kan het verschil anders uitvallen. De 5% gaat er niet over.`,
-                  `Cost per request: ${pvTekst}. The large amount: what one request cost on average in the 3 weeks before the plugin and since, times your requests since, from your own chats on this computer, of all accounts together (a chat log does not say which account it is).${pvVerschil > 0 ? ` Over your ${pvRuw?.na.verzoeken ?? 0} requests since, that is ${dollar(pvVerschil)} API value less.` : ''} Rest of the difference: what is left after the parts counted live and calculated afterwards. It holds what tokensaver cannot count per request (one review per build, the guidance on subagents, a lower thinking level), but also other work, shorter chats and what the AI chose itself. A comparison, not a controlled test: the work differs between the two periods, and a task can take more or fewer requests than before, so per task the difference can come out otherwise. The 5% is not about it.`,
-                )}
-              </Text>
-            )}
-          </Box>,
-          'bespaard',
-          'success',
-        )}
-        {!p.meer && UITZETBAAR.filter(o => toonMelding(vz.uit[o], dagNu)).map(o => (
+        {UITZETBAAR.filter(o => toonMelding(vz.uit[o], dagNu)).map(o => (
           <Box key={`vanzelf-${o}`} flexDirection="column">
             <Text color="warning">
-              ⚠ {uitTekst(o, vz.uit[o] as Vanzelf['uit'][string])} {tr('(zet weer aan onder Meer details)', '(turn it back on under More details)')}
+              ⚠ {uitTekst(o, vz.uit[o] as Vanzelf['uit'][string])} {tr('(zet weer aan onder Doet het schade?)', '(turn it back on under Does it do harm?)')}
             </Text>
             <Button
               key={`vanzelf-weg-${o}`}
@@ -5807,58 +5941,122 @@ export const register: Register = on => {
             />
           </Box>
         ))}
-        <Box marginTop={1}>
-          <Button key="meer" plain dimColor label={p.meer ? tr('▾ Minder details', '▾ Fewer details') : tr('▸ Meer details', '▸ More details')} onPress={async () => void (await update($, paneel, q => ({ ...q, meer: !q.meer })))} />
-        </Box>
-        {p.meer && (<Box flexDirection="column">
         {kaartje(
-          tr('Doet het schade?', 'Does it do harm?'),
+          tr(`Bespaard${sb.sinds ? ` sinds ${datum(sb.sinds)}` : ''}`, `Saved${sb.sinds ? ` since ${datum(sb.sinds)}` : ''}`),
           <Box flexDirection="column">
-            {rij('sch-kort', tr('Ingekorte uitvoer', 'Shortened output'), terugTekst(sch.totaal.kort) || tr('nog niet geteld', 'not counted yet'))}
-            {UITZETBAAR.map(o => {
-              const u = vz.uit[o]
-              const g = weekGeld(spaarAlles, o, dagNu, vz.aan[o] ?? '').usd
-
-              return u ? (
-                <Box key={`sch-${o}`}>
-                  <Box width={24}>
-                    <Text dimColor>{DEELNAAM[o]}</Text>
-                  </Box>
-                  <Text>{tr(`vanzelf uitgezet op ${datum(u.dag)} `, `switched itself off on ${datum(u.dag)} `)}</Text>
-                  <Button
-                    key={`weeraan-${o}`}
-                    label={tr('Zet weer aan', 'Turn back on')}
-                    onPress={async () => {
-                      await weerAan($, o).catch(() => $.ui.toast(tr('Omzetten is niet gelukt.', 'The change did not work.')))
-                      await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
-                    }}
-                  />
-                </Box>
-              ) : (
-                rij(
-                  `sch-${o}`,
-                  DEELNAAM[o] ?? o,
-                  tr(
-                    `${g < -0.004 ? `kostte ${dollar(-g)}` : `leverde ${dollar(Math.max(g, 0))} op`} in 7 dagen (API-waarde)${o === 'beeld' && sch.totaal.beeld ? `, ${sch.totaal.beeld.n} keer als beeld gelezen, ${sch.totaal.beeld.terug} keer daarna toch als tekst` : ''}`,
-                    `${g < -0.004 ? `cost ${dollar(-g)}` : `saved ${dollar(Math.max(g, 0))}`} in 7 days (API value)${o === 'beeld' && sch.totaal.beeld ? `, read ${sch.totaal.beeld.n} times as images, ${sch.totaal.beeld.terug} times as text after all` : ''}`,
-                  ),
-                )
-              )
-            })}
-            {UITZETBAAR.filter(o => vz.uit[o]).map(o => (
-              <Text key={`sch-waarom-${o}`}>{uitTekst(o, vz.uit[o] as Vanzelf['uit'][string])}</Text>
-            ))}
+            <Box flexDirection="column">
+              <Text size="title" weight="bold" bold color="success">
+                {delen(sb.totaal.eigen)[0]}
+              </Text>
+              <Text dimColor>{[tr('aantoonbaar door tokensaver, live geteld', 'demonstrably by tokensaver, counted live') + ((sb.totaal.onderdeel.venster ?? 0) >= 0.005 ? tr(' (samenvatten berekend)', ' (compacting calculated)') : ''), delen(sb.totaal.eigen)[1]].filter(Boolean).join(' · ')}</Text>
+            </Box>
+            <Box marginTop={1} flexDirection="column">
+              {(
+                [
+                  ['b-week', tr('Bespaard, laatste 7 dagen', 'Saved, last 7 days'), periode(sb.week, true)],
+                  ['b-vandaag', tr('Bespaard vandaag', 'Saved today'), periode(sb.vandaag, false)],
+                ] as [string, string, [string, string]][]
+              ).map(([k, l, [groot, klein]]) => regel(k, l, klein, groot))}
+              {pv && regel('b-perverzoek', tr('Kosten per verzoek', 'Cost per request'), pv.van, pv.kop, 'success')}
+            </Box>
           </Box>,
-          <Text dimColor>
-            {tr(
-              'Kost een onderdeel 7 dagen lang per saldo meer dan $0,50, of kijkt de AI na meer dan de helft van de inkortingen toch in de rest, dan gaat het vanzelf uit en krijg je een melding.',
-              'If a part costs more than $0.50 on balance over 7 days, or the AI looks into the rest after more than half of the shortenings, it switches itself off and you get a message.',
-            )}
-            {sch.sinds ? tr(` Geteld sinds ${datum(sch.sinds)}.`, ` Counted since ${datum(sch.sinds)}.`) : ''}
-          </Text>,
+          'success',
         )}
-        {kaartje(
+        {klap(
+          'bespaard',
+          tr('Hoe is dit opgebouwd', 'How this is built up'),
+          '',
+          <Box flexDirection="column">
+            {pv && pvVerschil > 0 && (
+              <Box flexDirection="column">
+                <Text>{tr('Alle accounts op deze computer samen:', 'All accounts on this computer together:')}</Text>
+                {regel('b-zonder', tr('Zonder plugin', 'Without the plugin'), tr('berekend · 100%', 'calculated · 100%'), dollar(pvZonder))}
+                {regel('b-betaald', tr('Echt betaald', 'Really paid'), tr(`gemeten · ${vanZonder(pvBetaald)}`, `measured · ${vanZonder(pvBetaald)}`), dollar(pvBetaald))}
+                {regel('b-verschil', tr('Verschil', 'Difference'), vanZonder(pvVerschil), dollar(pvVerschil))}
+              </Box>
+            )}
+            <Box marginTop={1} flexDirection="column">
+              {spaarRijen.map(([k, l, v, soort]) => (Math.abs(v) < 0.005 ? regel(k, l, '', '–') : regel(k, l, pv && pvVerschil > 0 && !isMeerDanVerschil ? `${soort} · ${vanZonder(v)}` : soort, dollar(v))))}
+            </Box>
+            {isMeerDanVerschil && (
+              <Box marginTop={1}>
+                <Text>
+                  {tr(
+                    'Deze delen zijn samen groter dan het verschil hierboven. Ze zijn per ingreep geteld of berekend; het verschil is een gemiddelde per verzoek. Daarom staat er geen percentage bij.',
+                    'Together these parts are larger than the difference above. They are counted or calculated per action; the difference is an average per request. So no percentage is shown.',
+                  )}
+                </Text>
+              </Box>
+            )}
+            {pv && pvVerschil > 0 && rest >= 0.005 && (
+              <Box marginTop={1}>
+                <Text>
+                  {tr(
+                    'Niet geteld: wat tokensaver niet per verzoek kan tellen (zijn aanwijzingen aan de AI, een lager denkniveau), maar ook ander werk en kortere chats. Hoeveel van elk is niet te zeggen.',
+                    'Not counted: what tokensaver cannot count per request (its guidance to the AI, a lower thinking level), but also other work and shorter chats. How much of each cannot be told.',
+                  )}
+                </Text>
+              </Box>
+            )}
+          </Box>,
+        )}
+        {klap('bedragen', tr('Wat betekenen deze bedragen', 'What these amounts mean'), '', punten(bedragen))}
+        {klap(
+          'schade',
+          tr('Doet het schade?', 'Does it do harm?'),
+          '',
+          <Box flexDirection="column">
+            <Box flexDirection="column">
+              {rij('sch-kort', tr('Ingekorte uitvoer', 'Shortened output'), terugTekst(sch.totaal.kort) || tr('nog niet geteld', 'not counted yet'))}
+              {UITZETBAAR.map(o => {
+                const u = vz.uit[o]
+                const g = weekGeld(spaarAlles, o, dagNu, vz.aan[o] ?? '').usd
+
+                return u ? (
+                  <Box key={`sch-${o}`}>
+                    <Box width={24}>
+                      <Text dimColor>{DEELNAAM[o]}</Text>
+                    </Box>
+                    <Text>{tr(`vanzelf uitgezet op ${datum(u.dag)} `, `switched itself off on ${datum(u.dag)} `)}</Text>
+                    <Button
+                      key={`weeraan-${o}`}
+                      label={tr('Zet weer aan', 'Turn back on')}
+                      onPress={async () => {
+                        await weerAan($, o).catch(() => $.ui.toast(tr('Omzetten is niet gelukt.', 'The change did not work.')))
+                        await update($, paneel, q => ({ ...q, tik: q.tik + 1 }))
+                      }}
+                    />
+                  </Box>
+                ) : (
+                  rij(
+                    `sch-${o}`,
+                    DEELNAAM[o] ?? o,
+                    tr(
+                      `${g < -0.004 ? `kostte ${dollar(-g)}` : `leverde ${dollar(Math.max(g, 0))} op`} in 7 dagen (API-waarde)${o === 'beeld' && sch.totaal.beeld ? `, ${sch.totaal.beeld.n} keer als beeld gelezen, ${sch.totaal.beeld.terug} keer daarna toch als tekst` : ''}`,
+                      `${g < -0.004 ? `cost ${dollar(-g)}` : `saved ${dollar(Math.max(g, 0))}`} in 7 days (API value)${o === 'beeld' && sch.totaal.beeld ? `, read ${sch.totaal.beeld.n} times as images, ${sch.totaal.beeld.terug} times as text after all` : ''}`,
+                    ),
+                  )
+                )
+              })}
+              {UITZETBAAR.filter(o => vz.uit[o]).map(o => (
+                <Text key={`sch-waarom-${o}`}>{uitTekst(o, vz.uit[o] as Vanzelf['uit'][string])}</Text>
+              ))}
+            </Box>
+            {punten([
+              [
+                tr('Wanneer het vanzelf uitgaat', 'When it switches itself off'),
+                tr(
+                  `Kost een onderdeel 7 dagen lang per saldo meer dan $0,50, of kijkt de AI na meer dan de helft van de inkortingen toch in de rest, dan gaat het vanzelf uit en krijg je een melding.${sch.sinds ? ` Geteld sinds ${datum(sch.sinds)}.` : ''}`,
+                  `If a part costs more than $0.50 on balance over 7 days, or the AI looks into the rest after more than half of the shortenings, it switches itself off and you get a message.${sch.sinds ? ` Counted since ${datum(sch.sinds)}.` : ''}`,
+                ),
+              ],
+            ])}
+          </Box>,
+        )}
+        {klap(
+          'terugkijk-klap',
           tr('Terugkijk: wat het in je oude chats had gescheeld', 'Look back: what it would have saved in your past chats'),
+          '',
           <Box flexDirection="column">
             {terug ? (
               <Box flexDirection="column">
@@ -5866,7 +6064,7 @@ export const register: Register = on => {
                 {terugRegels(terug).map(([l, r]) => rij(`terug-${l}`, l, r))}
               </Box>
             ) : (
-              <Text dimColor>{tr('Nog niet berekend. De plugin leest daarvoor je eigen chats van de laatste 7 dagen op deze computer; er gaat niets naar buiten.', 'Not calculated yet. For this the plugin reads your own chats of the last 7 days on this computer; nothing leaves it.')}</Text>
+              <Text>{tr('Nog niet berekend. De plugin leest daarvoor je eigen chats van de laatste 7 dagen op deze computer; er gaat niets naar buiten.', 'Not calculated yet. For this the plugin reads your own chats of the last 7 days on this computer; nothing leaves it.')}</Text>
             )}
             <Box>
               <Button
@@ -5881,24 +6079,9 @@ export const register: Register = on => {
                 }}
               />
             </Box>
-          </Box>,
-          terug ? <Text dimColor>{terugVoorbehoud(terug)}</Text> : undefined,
-        )}
-        {kaartje(
-          tr('Nu ingesteld', 'Set now'),
-          <Box flexDirection="column">
-            {rij('s-aan', 'Tokensaver', isUit ? tr('uit', 'off') : tr('aan', 'on'))}
-            {rij('s-kaart', tr('Kaart', 'Map'), isUit || isKaartUit ? tr('uit', 'off') : tr('aan', 'on'))}
-            {rij('s-besteed', tr('Uit handen geven', 'Hand off'), isUit || isBesteedUit === '' ? tr('uit', 'off') : isBesteedUit === 'opus' ? tr('aan Opus 5.6', 'to Opus 5.6') : tr('aan Sonnet', 'to Sonnet'))}
-            {rij('s-controle', tr('Controles per bouw', 'Reviews per build'), !isUit && isEenControle === 'auto' ? tr('auto (Claude schat in)', 'auto (Claude judges)') : !isUit && isEenControle ? tr('één', 'one') : tr('geen grens', 'no limit'))}
-            {rij('s-toernooi', tr('Zuinige instructie op max', 'Lean instruction at max'), isUit || !isToernooi ? tr('uit', 'off') : tr('aan', 'on'))}
-            {rij('s-warm', tr('Cache warmhouden', 'Keep cache warm'), isUit || warmMax === 0 ? tr('uit', 'off') : tr(`hoogstens ${warmMax} keer per pauze`, `at most ${warmMax} ${warmMax === 1 ? 'time' : 'times'} per pause`))}
-            {rij('s-model', tr('Model hulpagents', 'Subagent model'), naamModel(nu.hulpmodel))}
-            {rij('s-denk', tr('Denkniveau hulpagents', 'Subagent thinking level'), naamDenk(nu.hulpdenken))}
-            {rij('s-licentie', tr('Licentie', 'Licence'), licentieTekst(lic, planVoor(bron, planNu), dagNu, tegoedNu))}
+            {terug && punten([[tr('Let op', 'Note'), terugVoorbehoud(terug)]])}
           </Box>,
         )}
-        </Box>)}
         <Box marginTop={1}>
           <Button
             key="ai"
