@@ -149,13 +149,13 @@ export const beeldKop = (pad: string, eerste: number, u: BeeldUit) =>
   (u.vervangen ? ` Characters the font cannot draw (${u.vervangen}) are written as escapes such as \\u2192; the file has the characters themselves.` : '') +
   ' A character may be misread: anything you will copy exactly, read with Read (offset and limit on its line).'
 
-/** The compaction window the plugin sets: the file's number, or 200,000 when the memory file is on and the person set none. */
-export const kiesVenster = (bestand: string | null, eigen: string | undefined, geheugen: boolean): string | null => {
+/** The compaction window the plugin sets: the file's number, or 200,000 when the plugin may work here (`mag`: credit) and the person set none. */
+export const kiesVenster = (bestand: string | null, eigen: string | undefined, mag: boolean): string | null => {
   if (bestand !== null) {
     const n = Math.floor(Number(bestand.trim()))
     return Number.isFinite(n) && n >= waarde<number>('VENSTER_MIN') && n <= waarde<number>('VENSTER_MAX') ? String(n) : null
   }
-  return geheugen && !eigen ? String(waarde<number>('VENSTER_STAND')) : null
+  return mag && !eigen ? String(waarde<number>('VENSTER_STAND')) : null
 }
 
 const LINK = /https?:\/\/[^\s"'<>)\]]+/g

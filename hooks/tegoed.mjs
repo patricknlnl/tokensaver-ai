@@ -357,6 +357,8 @@ const naast = o => ({
   ...(isBedrag(o.verdiend, 0) ? { verdiend: o.verdiend } : {}),
   ...(isBedrag(o.wacht, 0) ? { wacht: o.wacht } : {}),
   ...(isBedrag(o.uitbetaalbaar, 0) ? { uitbetaalbaar: o.uitbetaalbaar } : {}),
+  // from the switch to 10% on: the dollars of the balance still at 5%; without it everything is at 5%
+  ...(isBedrag(o.oud, 0) ? { oud: o.oud } : {}),
   ...(leesAanvraag(o.aanvraag) ? { aanvraag: leesAanvraag(o.aanvraag) } : {}),
   ...(o.bijladen && typeof o.bijladen === 'object' && isBedrag(o.bijladen.bedrag, 1) && isBedrag(o.bijladen.onder, 0) && isBedrag(o.bijladen.maand, 1) ? { bijladen: { bedrag: o.bijladen.bedrag, onder: o.bijladen.onder, maand: o.bijladen.maand, aan: o.bijladen.aan !== false } } : {}),
 })

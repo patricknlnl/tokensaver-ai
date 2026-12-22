@@ -101,6 +101,7 @@ export const ONDERDELEN: readonly (readonly [string, string])[] = [
   ['beeld', 'Bestand als afbeelding gelezen (proef)'],
   ['begin', 'Eigen aanwijzingen van tokensaver (kosten)'],
   ['warm', 'Cache warmgehouden door een pauze'],
+  ['pauze', 'Samengevat vlak voor een lange pauze'],
   ['venster', 'Eerder samengevat (berekend)'],
   ['eerder', 'Eerder bespaard, niet per onderdeel'],
 ]
@@ -312,6 +313,8 @@ export const aboWaarde = (a: Abo, usdApi: number): { pct: number; geld: number }
 }
 // 5% of the counted saving: the rate the owner chose for people who pay per token (3 Dec 2026).
 export const AANDEEL = 0.05
+// 10%: the rate for credit bought from the switch on (server tarief10). Credit from before the switch stays at AANDEEL (tegoed.ts afrekening).
+export const AANDEEL_NIEUW = 0.1
 /** The amount a share is taken of: really paid less on the API, plus the subscription's share where it could be measured. */
 export const grondslag = (vak: Herkomst, a: Abo): { bedrag: number; isAboGemeten: boolean } => {
   const w = vak.abo > 0 ? aboWaarde(a, vak.abo) : { pct: 0, geld: 0 }

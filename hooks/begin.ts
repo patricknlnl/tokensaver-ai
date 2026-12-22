@@ -100,17 +100,16 @@ export const splitsMcp = (t: string, pad: (server: string) => string, isServer: 
 }
 
 // Skills used before a summary: the beginning of each stays, the rest is in a file.
-export const kortGebruikt = (t: string, pad: (naam: string) => string): { tekst: string; los: Record<string, string> } => {
+export const kortGebruikt = (t: string, pad: (naam: string) => string, min = waarde<number>('GEBRUIKT_MIN'), kop = waarde<number>('GEBRUIKT_KOP')): { tekst: string; los: Record<string, string> } => {
   const los: Record<string, string> = {}
   const uit = t.split(/\n(?=### Skill: \S)/).map(x => {
     const m = /^### Skill: (\S[^\n]{0,80})\n/.exec(x)
-    if (!m || x.length < waarde<number>('GEBRUIKT_MIN')) return x
+    if (!m || x.length < min) return x
     const naam = m[1] as string
     los[naam] = x
-    const kop = waarde<number>('GEBRUIKT_KOP')
     const k = x.lastIndexOf('\n\n', kop)
 
-    return `${x.slice(0, k > waarde<number>('GEBRUIKT_KNIP') ? k : kop)}\n\n[the rest of this skill: ${pad(naam)} ; read it before you work with this skill again]\n`
+    return `${x.slice(0, k > Math.min(waarde<number>('GEBRUIKT_KNIP'), kop / 2) ? k : kop)}\n\n[the rest of this skill: ${pad(naam)} ; read it before you work with this skill again]\n`
   })
 
   return Object.keys(los).length ? { tekst: uit.join('\n'), los } : { tekst: t, los }

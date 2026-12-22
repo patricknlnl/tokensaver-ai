@@ -9,7 +9,7 @@
 // A v1 file stays readable and keeps working as before until the server knows the account routes.
 import { leesLicentie } from './licentie'
 import type { Licentie } from './licentie'
-import { AANDEEL, grondslag, planPrijs, spaarBeeld } from './spaar'
+import { AANDEEL, AANDEEL_NIEUW, grondslag, planPrijs, spaarBeeld } from './spaar'
 import { dollar } from './geld'
 import { t } from './taal'
 import type { Abo, SpaarBoek } from './spaar'
@@ -36,6 +36,8 @@ export type Tegoed = {
   apart?: Record<string, { n: number; lokaalAf: number }>
   /** v2, unsigned, from the server: computers on the account; whether the account had its welcome credit. */
   computers?: number
+  /** v2, unsigned, from the server (from the switch to 10% on): dollars of the balance still charged at 5%. Without it everything is at 5%. */
+  oud?: number
   welkom?: boolean
   /** v2, unsigned, from the server: the account's referral code (8 characters) and the dollars earned by referrals. */
   ref?: string
@@ -54,7 +56,7 @@ export type Aanvraag = { usd: number; status: 'aangevraagd' | 'goedgekeurd' | 'g
 export type TegoedStand = { saldo: number; tot: string; n: number; bewijs: string }
 /** What hooks/tegoed.mjs prints after tegoedstand, af, migreer, welkom (v2): a new balance, or why not. `geen`: the server does not know
  * the account routes or cannot be reached (stay on v1). `teVeel`: a sixth computer on the account. */
-export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; vanN?: number; computers?: number; welkom?: boolean; ref?: string; verdiend?: number; wacht?: number; uitbetaalbaar?: number; aanvraag?: Aanvraag; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
+export type StandUit = { stand: TegoedStand & { a: string }; verrekend: number; vanN?: number; computers?: number; oud?: number; welkom?: boolean; ref?: string; verdiend?: number; wacht?: number; uitbetaalbaar?: number; aanvraag?: Aanvraag; bijladen?: { bedrag: number; onder: number; maand: number; aan: boolean }; af?: number }
 export type StandFout = { fout: string; geen: boolean; teVeel: boolean; klaar: boolean; wacht?: number; stand?: undefined }
 /** Send what was taken off here from this much on, or when the last send is this long ago. */
 export const AF_DREMPEL = 0.25
@@ -134,6 +136,8 @@ export const leesTegoed = (tekst: string): Tegoed => {
     return leegTegoed()
   }
 }
+/** The server's unsigned `oud` (from the switch to 10% on): dollars of zero or more, else nothing (then everything is at 5%). */
+const leesOud = (o: { oud?: unknown }): Pick<Tegoed, 'oud'> => (getal(o.oud) && o.oud >= 0 ? { oud: o.oud } : {})
 // a file from before 0.61.4 has none: nothing open
 const kostOpenVan = (o: Partial<Tegoed>) => (getal(o.kostOpen) && o.kostOpen > 0 && o.kostOpen < 1e9 ? { kostOpen: r6(o.kostOpen) } : {})
 const leesV2 = (o: Partial<Tegoed>): Tegoed => {
@@ -156,6 +160,7 @@ const leesV2 = (o: Partial<Tegoed>): Tegoed => {
     ...(typeof o.account === 'string' && o.account ? { account: o.account } : {}),
     ...(isStand(o.stand) ? { stand: { saldo: o.stand.saldo, tot: o.stand.tot, n: o.stand.n, bewijs: o.stand.bewijs } } : {}),
     ...(Number.isInteger(o.computers) && (o.computers as number) >= 0 ? { computers: o.computers } : {}),
+    ...leesOud(o),
     ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
     ...leesRefVeld(o),
     ...kostOpenVan(o),
@@ -182,11 +187,28 @@ export const afschrijving = (erbij: SpaarBoek, abo: Abo, plan: string): number =
 /** As afschrijving, with costs carried over: `kostOpen` (costs of earlier settlements not yet set off) comes off this grondslag first,
  * and what stays negative is carried on. So the share taken over time is 5% of (saving less costs), however often it is settled,
  * and never below nought. */
-export const afrekening = (erbij: SpaarBoek, abo: Abo, plan: string, kostOpen: number): { bedrag: number; kostOpen: number } => {
+/** `oudRest`: the dollars of the balance still charged at 5% (see aandeelTekst); without it everything is at 5%. The saving that
+ * still falls under them is charged at 5%, the rest at 10%. Computed once for the whole settlement, so a split into parts does not change the amount. */
+export const afrekening = (erbij: SpaarBoek, abo: Abo, plan: string, kostOpen: number, oudRest?: number): { bedrag: number; kostOpen: number } => {
   const t = spaarBeeld(erbij, '9999-12-31').totaal
   const g = grondslag(t.eigen, { ...abo, prijsMaand: planPrijs(plan).prijs }).bedrag - (Number.isFinite(kostOpen) && kostOpen > 0 ? kostOpen : 0)
+  if (!(g > 0)) return { bedrag: 0, kostOpen: r6(-g) }
+  if (oudRest === undefined) return { bedrag: g * AANDEEL, kostOpen: 0 }
+  const vijfProcent = Math.min(g, Math.max(0, oudRest) / AANDEEL)
 
-  return g > 0 ? { bedrag: g * AANDEEL, kostOpen: 0 } : { bedrag: 0, kostOpen: r6(-g) }
+  return { bedrag: vijfProcent * AANDEEL + (g - vijfProcent) * AANDEEL_NIEUW, kostOpen: 0 }
+}
+/** The dollars of the balance still charged at 5%: the server's `oud` less what was taken off since; undefined without `oud` (then all is at 5%). */
+export const oudOver = (t: Tegoed): number | undefined => (t.oud === undefined ? undefined : Math.max(0, r6(t.oud - (t.lokaalAf ?? 0))))
+/** The percentage that applies now, for the panel: 5% for all of it (no `oud` from the server), 10% when none of the balance is at 5% any more,
+ * and both when some is: '5% on earlier credit, then 10%'. */
+export const aandeelTekst = (tegoed: Tegoed): string => {
+  const over = oudOver(tegoed)
+  if (over === undefined) return `${Math.round(AANDEEL * 100)}%`
+  if (over <= 0) return `${Math.round(AANDEEL_NIEUW * 100)}%`
+  if (over >= saldo(tegoed)) return `${Math.round(AANDEEL * 100)}%`
+
+  return t('5% op eerder tegoed, daarna 10%', '5% on earlier credit, then 10%')
 }
 /** Takes `bedrag` off, never below nought, and books it on `dag` (yyyy-mm-dd) when given. `isOp`: the credit ran out just now and
  * the message was not given yet. */
@@ -353,6 +375,7 @@ export const leesStandUit = (stdout: string): StandUit | StandFout => {
         verrekend: getal(o.verrekend) && o.verrekend > 0 ? o.verrekend : 0,
         ...(Number.isInteger(o.vanN) ? { vanN: o.vanN } : {}),
         ...(Number.isInteger(o.computers) ? { computers: o.computers } : {}),
+        ...leesOud(o),
         ...(typeof o.welkom === 'boolean' ? { welkom: o.welkom } : {}),
         ...leesRefVeld(o),
         ...(b && getal(b.bedrag) && getal(b.onder) && getal(b.maand) ? { bijladen: { bedrag: b.bedrag, onder: b.onder, maand: b.maand, aan: b.aan !== false } } : {}),
@@ -372,10 +395,13 @@ export const leesStandUit = (stdout: string): StandUit | StandFout => {
  * all; what was taken off here for the old account and not yet sent is kept apart (with its n) and comes back when that account does:
  * hooks/tegoed.mjs then sends it under that n, so the server settles it once (until 0.61.2 it was dropped).
  */
-export const pasStandToe = (t: Tegoed, u: StandUit): Tegoed => {
+export const pasStandToe = (t0: Tegoed, u: StandUit): Tegoed => {
+  // without `oud` from the server everything is at 5%: an older `oud` here is dropped
+  const { oud: _oud, ...t }: Tegoed = t0
   const ander = t.v !== 2 || t.account !== u.stand.a
   const isNieuwer = ander || !t.stand || u.stand.n > t.stand.n
   const naastHier = {
+    ...(u.oud !== undefined ? { oud: u.oud } : {}),
     ...(u.computers !== undefined ? { computers: u.computers } : {}),
     ...(u.welkom !== undefined ? { welkom: u.welkom } : {}),
     ...(u.ref !== undefined ? { ref: u.ref } : {}),

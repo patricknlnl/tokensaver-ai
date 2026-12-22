@@ -45,6 +45,7 @@ export const ONDERDEEL_EN: Record<string, string> = {
   begin: "tokensaver's own instructions (cost)",
   model: 'Cheaper model for subagents',
   warm: 'Cache kept warm through a pause',
+  pauze: 'Summarised just before a long pause',
   venster: 'Compacted earlier (calculated)',
   eerder: 'Saved earlier, not per part',
 }

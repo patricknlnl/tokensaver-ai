@@ -1,5 +1,5 @@
 // Compacting earlier: the plugin sets the compaction window (register.tsx zetVenster), so a long chat is compacted at about
-// 170,000 tokens instead of at the engine's own threshold (about 270,000 measured). Every request after that reads fewer tokens.
+// 170,000 tokens instead of at the engine's own threshold (about 367,000 on automatic, motorGrens). Every request after that reads fewer tokens.
 // That is not measured but calculated, per loop, with a shadow: the context the loop would have had without the plugin's window.
 // - The shadow starts at a compaction the window caused: an automatic one while the context was still under the engine's own
 //   threshold, read before the plugin set its window.
@@ -14,6 +14,7 @@
 //   after a compaction (a cost of compacting earlier that cannot be seen here, so the saving comes out higher).
 import { isKoud, prijs } from './geld'
 import type { Verbruik } from './geld'
+import { waarde } from './tabel'
 
 /** One loop's shadow. `s`: the context it would have had at the last request; `vorige`: the real context then (absent right after a
  * compaction); `basis`: the real context of the first request after the window's last compaction; `kost`: what that compaction's
@@ -72,15 +73,16 @@ export const vensterStap = (sch: Schaduw | undefined, u: Verbruik, uur: boolean,
 
 /** A compaction of a loop. `voor`: its context before (null when not known); `kost`: what the compaction's own request cost (null
  * when not known: the last known cost of this loop is used, and without one nothing is counted); `isAuto`: the engine compacted on its
- * own (not /compact, not a plugin); `isOns`: the plugin set the compaction window. */
-export const vensterCompact = (sch: Schaduw | undefined, drempel: number | null, voor: number | null, kost: number | null, isAuto: boolean, isOns: boolean): VensterUit => {
+ * own (not /compact, not a plugin); `isOns`: the plugin set the compaction window; `extra`: a summary made ahead of time that was paid
+ * as well but not used: it costs once, and is no part of what the shadow's own compaction would cost. */
+export const vensterCompact = (sch: Schaduw | undefined, drempel: number | null, voor: number | null, kost: number | null, isAuto: boolean, isOns: boolean, extra = 0): VensterUit => {
   const s = sch ? sch.s : voor
   // by hand, by a plugin, without the plugin's window, or where the engine's own threshold would have compacted too: both the same again
   if (!isAuto || !isOns || drempel === null || s === null || s >= drempel) return EINDE
   const k = kost ?? sch?.kost ?? null
   if (k === null || !(k >= 0)) return EINDE
 
-  return { schaduw: { s, kost: k, na: true, verschil: sch?.verschil ?? 0, ...(sch?.basis !== undefined ? { basis: sch.basis } : {}) }, usd: -k }
+  return { schaduw: { s, kost: k, na: true, verschil: sch?.verschil ?? 0, ...(sch?.basis !== undefined ? { basis: sch.basis } : {}) }, usd: -(k + extra) }
 }
 
 type MetSchaduw = { schaduw?: Record<string, unknown> }
@@ -112,5 +114,12 @@ export const leesMerk = (s: string | undefined): Merk | null => {
 
   return isGoed ? { venster, drempel, familie, ...(was ? { was } : {}) } : null
 }
+
+/** The engine's own threshold, from what it reported. At the start of a chat it does not know its automatic window yet and reports the
+ * general limit of the model (967,000), and while the plugin's window stands it never loads it (measured 22 Dec 2026, 2.1.339 and
+ * 2.1.353), though left alone it compacts at about 367,000. So only a threshold with a known origin counts as reported; any other is
+ * held to VENSTER_MOTOR, or what compacting earlier saves would be counted too high. */
+export const motorGrens = (grens: number, bron: string | undefined, model = '') =>
+  bron !== undefined && ['settings', 'env', 'clientdata', 'experiment'].includes(bron) ? grens : Math.min(grens, waarde<number>('VENSTER_MOTOR', model))
 /** Whether what compacting earlier saves is counted for the plugin's window: only one that compacts before the engine's own threshold. */
 export const isTellend = (m: Merk) => m.familie > 0 && m.drempel > Number(m.venster)
