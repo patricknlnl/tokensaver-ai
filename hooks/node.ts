@@ -1,0 +1,84 @@
+// The programs the plugin starts: Node.js (with kaart-hook.mjs) and the Python that has Pillow.
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+import { map, meldVeilig } from './map'
+import { t as tr } from './taal'
+
+// Node.js: every server call of the plugin runs hooks/tegoed.mjs through node. Without node there is no account and no welcome credit.
+// Checked at each session start; reported once per computer to /tel (LeanMap/node-gemeld marks it done).
+const nodeAtoom = atom({ plugin: 'tokensaver-ai', key: 'node' } as const, false)
+// The engine reads an atom only in the file that names it: other files read it through this.
+export async function isNodeWeg($: EngineInterface): Promise<boolean> {
+  return read($, nodeAtoom)
+}
+export async function kijkNode($: EngineInterface) {
+  kaartHookUit = false
+  kaartHookRuns = 0
+  let ok = false
+  try {
+    const r = await $.process.run(['node', '--version'], { timeoutMs: 10_000 })
+    ok = r.exitCode === 0 && Number(/^v(\d+)/.exec(String(r.stdout ?? '').trim())?.[1] ?? 0) >= 18 // tegoed.mjs needs fetch: node 18 or newer
+    nodeStaat.nodeVersie = r.exitCode === 0 ? String(r.stdout ?? '').trim().slice(0, 20) : ''
+  } catch {
+    ok = false
+  }
+  const weg = !ok
+  await update($, nodeAtoom, () => weg) // the pane reads this atom when it is drawn
+  const merk = `${await map($)}/LeanMap/node-gemeld`
+  const gemeld = await $.fs.read(merk).then(() => true, () => false)
+  if (!gemeld) {
+    const verstuurd = await $.http
+      .fetch('https://api.tokensaver.ai/tel', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ p: weg ? '/plugin/geen-node' : '/plugin/node', r: '', c: '', g: '' }) })
+      .then(r => r?.ok === true, () => false)
+    if (verstuurd) await $.fs.write(merk, '1').catch(() => undefined)
+  }
+  if (weg) $.ui.toast(tr('tokensaver.ai: voor je tegoed heeft tokensaver.ai Node.js nodig. Installeer het via https://nodejs.org en start Claude Code opnieuw.', 'tokensaver.ai: tokensaver.ai needs Node.js for your credit. Install it from https://nodejs.org and restart Claude Code.'))
+}
+// kaart-hook.mjs (the map, the reading rules) runs as a hooks module: it needs node, so without node nothing runs and nothing is said.
+// Any problem (no run, a failing run, a timeout, bad JSON) gives null: the event goes on as it was.
+// 15 s and not 5: the run itself takes well under a second, but a cold node start on a slow or scanned Windows pc, plus the map's own
+// node run inside it (3 s at most), went past 5 s at customers (18-12: 5 times on 2 installations, 0.61.28).
+// After one run that threw (a timeout, or node that cannot start; a failing exit code does not throw) the hook is skipped until the
+// next session start (kijkNode): where node itself hangs, a customer waits once, not at every read. The report carries how long the run took (whole seconds), the node version the start check found and whether it was
+// the first run since that check, so the next report shows where it hangs.
+let kaartHookUit = false
+let kaartHookRuns = 0
+
+// Shared with other files: read and set as nodeStaat.<name>.
+export const nodeStaat = {
+  nodeVersie: '',
+  // The beeld script runs under the first Python that has Pillow: python, python3 (Mac, Linux) or py -3 (Windows). Looked for once
+  // (the promise is kept) and again at each session start; null when none works, then the tool is not offered and the keten refusal
+  // says what is missing.
+  pythonVinden: null as Promise<string[] | null> | null,
+}
+
+export async function kaartHook($: EngineInterface, invoer: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+  if (kaartHookUit) return null
+  const eerste = kaartHookRuns++ === 0
+  const begin = await $.clock.now().catch(() => 0)
+  try {
+    if (await read($, nodeAtoom)) return null
+    const r = await $.process.run(['node', `${$.plugin.root}/hooks/kaart-hook.mjs`], { stdin: JSON.stringify(invoer), timeoutMs: 15_000 })
+    if (r.exitCode !== 0) return null
+    const uit = JSON.parse(String(r.stdout ?? '').trim() || 'null')
+    const h = uit?.hookSpecificOutput
+    return h && typeof h === 'object' ? (h as Record<string, unknown>) : null
+  } catch (x) {
+    const tekst = String((x as Error)?.message ?? '')
+    kaartHookUit = true
+    const sec = Math.round(((await $.clock.now().catch(() => begin)) - begin) / 1000)
+    meldVeilig($, 'fout', 'kaart-hook', String((x as Error)?.name || 'stil'), `${tekst.slice(0, 120)} | ${sec}s | node ${nodeStaat.nodeVersie || 'onbekend'} | ${eerste ? 'eerste' : 'later'}`)
+    return null
+  }
+}
+export function pythonMetPIL($: EngineInterface) {
+  nodeStaat.pythonVinden ??= (async () => {
+    for (const kandidaat of [['python'], ['python3'], ['py', '-3']]) {
+      const r = await $.process.run([...kandidaat, '-c', 'import PIL'], { timeoutMs: 10_000 }).catch(() => null)
+      if (r?.exitCode === 0) return kandidaat
+    }
+    return null
+  })()
+  return nodeStaat.pythonVinden
+}

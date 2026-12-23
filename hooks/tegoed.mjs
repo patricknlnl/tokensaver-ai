@@ -589,7 +589,7 @@ const wisKlik = lokaal => {
     // already gone
   }
 }
-/** Where the install came from, short strings only: app (the Claude surface, register.tsx writes it to LeanMap/bron.json with ia), ia (1 interactive),
+/** Where the install came from, short strings only: app (the Claude surface, haak-sessie.ts writes it to LeanMap/bron.json with ia), ia (1 interactive),
  * os, via (script: LeanMap/via exists; site or github: the tokensaver-ai marketplace in settings.json; else onbekend). Never throws. */
 export const bronVan = ({ lokaal = lokaalNu(), map = mapNu, config = process.env.CLAUDE_CONFIG_DIR || join(os.homedir(), '.claude'), platform = process.platform } = {}) => {
   let app = '', ia = 0
@@ -688,7 +688,7 @@ export const openEcht = (lijst, tegoedTekst, licentieTekst, opties = {}) => {
 
   return over > 1e-9 ? lijst.map(String) : []
 }
-/** The short hash register.tsx gives an account (kortHash there): the suffix of its own files. */
+/** The short hash account.ts gives an account (kortHash there): the suffix of its own files. */
 const kortHash = s =>
   [0x811c9dc5, 0x01000193]
     .map(zaad => {
@@ -699,7 +699,7 @@ const kortHash = s =>
     })
     .join('')
 /**
- * The suffix of this account's own files in the LeanMap folder `map`, as register.tsx names them (eigen there): '' for the account in
+ * The suffix of this account's own files in the LeanMap folder `map`, as account.ts names them (eigen there): '' for the account in
  * LeanMap/eigenaar or without an account, else `-a<hash>`. The credit and open.json are per account from 0.61.13.
  */
 export const eigenVan = (map, { env = process.env } = {}) => {

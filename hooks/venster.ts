@@ -1,4 +1,4 @@
-// Compacting earlier: the plugin sets the compaction window (register.tsx zetVenster), so a long chat is compacted at about
+// Compacting earlier: the plugin sets the compaction window (vensterkeus.ts zetVenster), so a long chat is compacted at about
 // 170,000 tokens instead of at the engine's own threshold (about 367,000 on automatic, motorGrens). Every request after that reads fewer tokens.
 // That is not measured but calculated, per loop, with a shadow: the context the loop would have had without the plugin's window.
 // - The shadow starts at a compaction the window caused: an automatic one while the context was still under the engine's own

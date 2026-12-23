@@ -1,7 +1,7 @@
 // One table for every tunable, per program and per model (the content in hooks/tabel-data.ts): the numbers, switches and choices live there, not in the code.
 // Order, later wins: the setting's standaard, the shipped rules, then the user's own rules in the same order. Within a layer:
 // (*,*), then (program,*), then (*,model), then (program,model); with several matching model parts the longest one wins.
-// The user's rules are a text ({"versie":1,"regels":[...]}) that the caller reads from and writes to LeanMap/tabel.json (register.tsx does the disk I/O).
+// The user's rules are a text ({"versie":1,"regels":[...]}) that the caller reads from and writes to LeanMap/tabel.json (keuzes.ts does the disk I/O).
 import { TABEL } from './tabel-data'
 
 export type Soort = 'getal' | 'aan' | 'keuze' | 'tekst'

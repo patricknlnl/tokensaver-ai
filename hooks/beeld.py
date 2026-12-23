@@ -12,7 +12,7 @@ import json
 import os
 import sys
 
-# The table (hooks/tabel-data.ts) hands its values for this run in BEELD_TABEL: one JSON object {key: value}, passed by register.tsx.
+# The table (hooks/tabel-data.ts) hands its values for this run in BEELD_TABEL: one JSON object {key: value}, passed by beeld.ts.
 # Absent or broken JSON, or a value of the wrong kind, leaves the constants below as they are. BEELD_OM, BEELD_CIJFERNR and
 # BEELD_NUMMERS still win over the table when they are set.
 try:

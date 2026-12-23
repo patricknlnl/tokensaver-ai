@@ -18,7 +18,7 @@ export const beslisCache5 = (o: { hoofd: boolean; warm: number; ttl?: string; fo
 }
 export type Cache5 = { eigen5: boolean; gezet: boolean; was: string; reden: string }
 
-// A set that the engine denies comes back with `deny` (register.tsx zetVenster); a throw counts as denied too.
+// A set that the engine denies comes back with `deny` (vensterkeus.ts zetVenster); a throw counts as denied too.
 const gelukt = async (p: Promise<unknown>) => {
   try {
     return !(((await p) as { deny?: unknown } | undefined)?.deny)
