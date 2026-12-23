@@ -19,11 +19,17 @@ export const ZOEK_SCHEMA = {
 /** LeanMap/kortsamen: 1 on, 0 off; without a choice of the person the table decides. */
 export const leesKortSamen = (s: string): boolean => (/^[01]$/.test(s.trim()) ? s.trim() === '1' : waarde<number>('KS_STAND') === 1)
 
-/** What the summarizer hears on top of its own instructions; what the person asked for with /compact stays first. */
-export const kortInstructie = (eigen?: string): string =>
+/** What the summarizer hears on top of its own instructions; what the person asked for with /compact stays first. It writes the line about searching
+ * (verwijzing) itself: a summary the plugin changes loses the engine's handle, and the person then sees it as a message of their own. */
+export const kortInstructie = (chat: string, eigen?: string): string =>
   `${eigen?.trim() ? `${eigen.trim()}\n\n` : ''}Keep this summary short: at most ${waarde<number>('KS_WOORDEN')} words in all, whatever length or list of sections was asked for above. ` +
   'The whole conversation stays searchable afterwards, so leave out quotes, code, lists of every message and the story of how things went. Keep what is needed to carry on: ' +
-  'the goal, what the person asked and decided (their standing rules too), what is done, what was found, what is left and the very next step, and the names of files, ids and exact values that matter. Dense, no introduction.'
+  'the goal, what the person asked and decided (their standing rules too), what is done, what was found, what is left and the very next step, and the names of files, ids and exact values that matter. Dense, no introduction. ' +
+  'Three things get lost easily and are not counted in that limit; give each its own short list, and take over what an earlier summary listed there until it is really settled: ' +
+  '(1) questions and remarks of the person that have no answer yet, in their own words; (2) what was found, changed or went wrong that the person has not been told yet, and what they still have to say yes to; ' +
+  '(3) the task list, if there is one: every step as it was last worded, with its status. ' +
+  'Write the summary in the language the person writes in in this conversation, headings too, also when an earlier summary was in another language; leave names, paths, commands, exact values and tags as they are. ' +
+  `Required, and not counted in that limit: inside your <summary>, right after its text, copy this line once, character for character: ${verwijzing(chat)}`
 
 const MERK = 'tokensaver.ai: this summary is short on purpose.'
 /** The line behind the summary that says the rest can be searched, and in which file (chat): a forked chat has another id than the one that wrote it. */
@@ -31,11 +37,15 @@ export const verwijzing = (chat: string): string =>
   `[${MERK} Everything said, run and returned before it can be searched: ${ZOEK_TOOL} with query "<words>" and chat "${chat}". Search there before you ask the person again, guess, or redo work.]`
 
 type Samen = { role: string; text: string; toolResults?: readonly unknown[] }
-/** The compacted messages with that line behind the summary (the person's first message with text), once. Null when there is no summary to put it behind. */
+/** Did the summarizer copy the line for this chat itself? Then the summary stays the engine's own, and hidden. */
+export const heeftVerwijzing = (tekst: string, chat: string): boolean => tekst.replace(/\s+/g, ' ').includes(verwijzing(chat))
+
+/** The compacted messages with that line behind the summary (the person's first message with text), once: untouched when the summarizer wrote it.
+ * Null when there is no summary to put it behind. */
 export const metVerwijzing = <T extends Samen>(rij: readonly T[], chat: string): (T | { role: string; text: string; toolUses: [] })[] | null => {
   const i = rij.findIndex(b => b.role === 'user' && b.text.trim() !== '' && !b.toolResults?.length)
   if (i < 0) return null
-  if ((rij[i] as T).text.includes(MERK)) return [...rij]
+  if (heeftVerwijzing((rij[i] as T).text, chat)) return [...rij]
 
   return rij.map((b, j) => (j === i ? { role: b.role, text: `${b.text}\n\n${verwijzing(chat)}`, toolUses: [] as [] } : b))
 }

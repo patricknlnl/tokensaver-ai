@@ -30,7 +30,7 @@ import { duur, forkKost, gered, gezien, leesKost, leesMax, magWarm, TTL_MS, waar
 import type { Laatste, WarmNiet } from './warm'
 import { krapHulp, krapSkills, krapUitslagen, leesNaSamen } from './nasamen'
 import type { Rij } from './nasamen'
-import { bronChat, gesprekBlokken, kortInstructie, leesKortSamen, metVerwijzing, voegErbij, ZOEK_NAAM, ZOEK_SCHEMA, ZOEK_TEKST, ZOEK_TOOL, zoekTekst as zoekGesprek } from './terugzoek'
+import { bronChat, gesprekBlokken, heeftVerwijzing, kortInstructie, leesKortSamen, metVerwijzing, voegErbij, ZOEK_NAAM, ZOEK_SCHEMA, ZOEK_TEKST, ZOEK_TOOL, zoekTekst as zoekGesprek } from './terugzoek'
 import type { Bericht } from './terugzoek'
 import { haalLessen, lesInstructie, leesLessen, leesLessenStand, pastLessen, schoonBron, schrijfLessen, toonLessen, verwerkLessen } from './lessen'
 import type { Les } from './lessen'
@@ -2599,7 +2599,7 @@ const naSamenKort = async <T extends { skip?: unknown }>($: EngineInterface, e: 
 
 // terugzoek.ts (on: KS_STAND): a short summary, and the whole conversation in a file that the model searches with a tool.
 let zoekHier = false // the search tool is registered in this process: without it a short summary would lose what it leaves out
-const vooraf = new Map<string, boolean>() // chats whose summary was made ahead of time and waits for the compaction that uses it; true: it was asked for lessons
+const vooraf = new Set<string>() // chats whose short summary was made ahead of time (its lessons are written) and waits for the compaction that uses it
 const leesKort = async ($: EngineInterface) => !(await uitVoor($, 'begin')) && leesKortSamen(await $.fs.read(`${await map($)}/LeanMap/kortsamen`).catch(() => ''))
 const gesprekMap = async ($: EngineInterface) => `${(await map($)).replaceAll('\\', '/')}/LeanMap/gesprek`
 const zetZoek = async ($: EngineInterface) => {
@@ -2607,7 +2607,7 @@ const zetZoek = async ($: EngineInterface) => {
   await $.tool.register({ name: ZOEK_NAAM, description: ZOEK_TEKST, inputSchema: ZOEK_SCHEMA, isReadOnly: true, isDeferred: false })
   zoekHier = true
 }
-// The conversation goes to its file first, then the summary gets its line; when the file cannot be written the summary stays as it is.
+// The conversation goes to its file; the summary gets its line only when the summarizer did not write it (zelf 0): a changed summary shows in the chat.
 const samenZoekbaar = async <T extends { skip?: unknown }>($: EngineInterface, e: { trigger: string; messages: readonly unknown[] }, r: T): Promise<T> => {
   if (r.skip !== undefined || e.trigger === 'precompute') return r
   try {
@@ -2625,8 +2625,9 @@ const samenZoekbaar = async <T extends { skip?: unknown }>($: EngineInterface, e
     const bron = bronChat(rij) // a forked chat goes on with the file of the chat it came from
     const was = await $.fs.read(pad).catch(() => (bron !== '' && bron !== chat ? $.fs.read(`${m}/${bron}.txt`).catch(() => '') : ''))
     const heel = voegErbij(was, gesprekBlokken(rij))
+    const samen = oud.messages?.find(b => b.role === 'user' && b.text !== '')?.text ?? ''
     await $.fs.write(pad, heel)
-    await logRegel($, { k: 'kortsamen', wat: 'gemaakt', was: was.length, nu: heel.length, samenvatting: oud.messages?.find(b => b.role === 'user' && b.text !== '')?.text.length ?? 0 })
+    await logRegel($, { k: 'kortsamen', wat: 'gemaakt', was: was.length, nu: heel.length, samenvatting: samen.length, zelf: heeftVerwijzing(samen, chat) ? 1 : 0 })
     const grens = (await $.clock.now()) - waarde<number>('KS_DAGEN') * 86_400_000
     for (const x of await $.fs.list(m).catch(() => [])) if (x.kind === 'file' && x.name.endsWith('.txt') && x.mtimeMs < grens) await $.fs.remove(`${m}/${x.name}`).catch(() => undefined)
 
@@ -2683,20 +2684,19 @@ const lesVoorInstructie = async ($: EngineInterface): Promise<string | null> => 
     return null
   }
 }
-// After a compaction the <lessons> block leaves the summary, also when the search file cannot be written; then its lessons are written,
-// with the files read again just before writing, and written in one step (schrijfHeel).
-const lessenUit = async <T extends { skip?: unknown }>($: EngineInterface, r: T): Promise<T> => {
-  if (r.skip !== undefined) return r
+// The lessons of a summary's <lessons> block are written, with the files read again just before writing, and in one step (schrijfHeel).
+// The block (only what is new) stays in the summary: a summary the plugin changes loses the engine's handle and shows in the chat.
+const lessenUit = async ($: EngineInterface, r: { skip?: unknown }): Promise<void> => {
+  if (r.skip !== undefined) return
   const rij = (r as unknown as { messages?: { role: string; text: string; toolResults?: readonly unknown[] }[] }).messages
   const i = rij?.findIndex(b => b.role === 'user' && b.text.trim() !== '' && !b.toolResults?.length) ?? -1
-  if (!rij || i < 0) return r
+  if (!rij || i < 0) return
   const oud = rij[i]?.text ?? ''
   const { tekst, blok } = haalLessen(oud)
   if (tekst === oud) {
     await logRegel($, { k: 'lessen', wat: 'geen blok' })
-    return r
+    return
   }
-  const schoon = { ...r, messages: rij.map((b, j) => (j === i ? { ...b, text: tekst } : b)) } as unknown as T
   try {
     const l = await leesLessenBestand($)
     const dag = new Date(await $.clock.now()).toISOString().slice(0, 10)
@@ -2709,8 +2709,6 @@ const lessenUit = async <T extends { skip?: unknown }>($: EngineInterface, r: T)
   } catch (f) {
     meldVeilig($, 'fout', 'lessen', 'schrijven', f instanceof Error ? f.message : String(f))
   }
-
-  return schoon
 }
 // A lesson removed from the panel: it leaves its file (P in voorkeuren, R and F in the project's file).
 const lesWeg = async ($: EngineInterface, id: string) => {
@@ -2808,7 +2806,8 @@ const ketenLog = ($: EngineInterface, regel: Record<string, unknown>) => {
 // source folder or from an installed copy), the instruction put in the prompt, each subagent started and done. Numbers and kinds only, no
 // content and no paths; nothing here counts as a saving. Nothing here throws.
 const ketenZinGelogd = new Set<string>()
-const ketenHulp = new Set<string>()
+// subagent -> the turn of the main chat (ketenBeurtNr) in which it started; removed once it is done, so what is left is still running
+const ketenHulp = new Map<string, number>()
 const ketenStart = async ($: EngineInterface, drempel: string) => {
   try {
     const root = String($.plugin.root ?? '').replace(/\\/g, '/')
@@ -2986,6 +2985,15 @@ const beurtBegin = new Map<string, number>()
 const ketenSom = new Map<string, { n: number; uit: number; usd: number }>()
 const ketenBeurtLeeg = () => ({ hulp: 0, hulpVerzoeken: 0, hulpUit: 0, hulpUsd: 0, hulpMs: 0, hulpFout: 0, gelezen: 0, leesFout: 0 })
 let ketenBeurt = ketenBeurtLeeg()
+// the number of the main chat's current turn: 1 for the first, one higher after each turn end (also without chain work), so that a
+// subagent that finishes later is still counted in the turn that started it
+let ketenBeurtNr = 1
+const ketenOpen = (nr: number) => {
+  let n = 0
+  for (const v of ketenHulp.values()) if (v === nr) n++
+
+  return n
+}
 const ketenTel = (agent: string, uit: number, usd: number | null) => {
   const s = ketenSom.get(agent) ?? { n: 0, uit: 0, usd: 0 }
   ketenSom.set(agent, { n: s.n + 1, uit: s.uit + uit, usd: s.usd + (usd ?? 0) })
@@ -3350,16 +3358,14 @@ export const register: Register = on => {
     const draad = e.agentId ?? ''
     const kort = zoekHier && e.agentId === undefined && (await leesKort($).catch(() => false))
     // a summary made ahead of time was already asked to be short: other instructions now would have it made, and paid, once more
-    const vooruit = e.trigger === 'precompute' ? undefined : vooraf.get(draad)
-    if (e.trigger !== 'precompute') vooraf.delete(draad)
-    const klaar = vooruit !== undefined && e.trigger === 'auto'
-    // lessons: asked for behind the short-summary instruction, and taken out of the summary after the compaction
+    const klaar = e.trigger !== 'precompute' && vooraf.delete(draad) && e.trigger === 'auto'
+    // lessons: asked for behind the short-summary instruction, and read out of the summary once, when it is made
     const lesOn = kort && (await leesLesAan($).catch(() => false))
     const lesZin = lesOn && kort && !klaar ? await lesVoorInstructie($) : null
-    const rauw0 = await next(kort && !klaar ? { ...e, instructions: kortInstructie(e.instructions) + (lesZin ? `\n\n${lesZin}` : '') } : e)
+    const rauw = await next(kort && !klaar ? { ...e, instructions: kortInstructie(await chatId($), e.instructions) + (lesZin ? `\n\n${lesZin}` : '') } : e)
     // only a summary that was asked for lessons gives them: a block it quotes from a file otherwise stays what it is, text
-    const rauw = lesOn && (klaar ? vooruit : lesZin !== null) ? await lessenUit($, rauw0) : rauw0
-    if (kort && e.trigger === 'precompute' && rauw.skip === undefined) vooraf.set(draad, lesZin !== null)
+    if (lesZin !== null) await lessenUit($, rauw)
+    if (kort && e.trigger === 'precompute' && rauw.skip === undefined) vooraf.add(draad)
     const zoekbaar = kort || klaar ? await samenZoekbaar($, e, rauw) : rauw
     const isAangevuld = zoekbaar !== rauw // short, and what it leaves out can be searched: only then compacting earlier is the plugin's own work
     const r = await naSamenKort($, e, kort || klaar ? zoekbaar : await samenvatBeeld($, e, rauw))
@@ -3824,11 +3830,12 @@ export const register: Register = on => {
     try {
       // the chain's own log, while the chain is on: which subagents it started, on which model
       if (gestart.agentId && (await leesKeten($))) {
-        ketenHulp.add(gestart.agentId)
+        ketenHulp.set(gestart.agentId, ketenBeurtNr)
         ketenSom.delete(gestart.agentId)
         ketenBeurt.hulp++
         void ketenLog($, {
           k: 'hulp',
+          b: ketenBeurtNr,
           d: draadNaam(gestart.agentId),
           m: logSoort(gestart.model),
           gevraagd: e.model ? logSoort(e.model) : '',
@@ -4333,7 +4340,7 @@ export const register: Register = on => {
     const basis = { stand: ketenStand(lijst.length), n: lijst.length, uniek: uniek.length, toetsen: isToetsen }
     if (!u) {
       ketenBeurt.leesFout++
-      void ketenLog($, { k: 'fout', ...basis, ms, exit: r.exitCode })
+      void ketenLog($, { k: 'fout', b: ketenBeurtNr, ...basis, ms, exit: r.exitCode })
 
       return { deny: `No image could be made (${(r.stderr || r.stdout).trim().slice(-200) || 'python or Pillow missing'}). Read ${pad} with Read.` }
     }
@@ -4371,6 +4378,7 @@ export const register: Register = on => {
     ketenBeurt.gelezen++
     await ketenLog($, {
       k: 'gelezen',
+      b: ketenBeurtNr,
       ...basis,
       tekens: samen.length,
       tekst: tekstTokens,
@@ -4398,7 +4406,7 @@ export const register: Register = on => {
     if (!(await leesKeten($))) return { deny: 'The chain (keten) is off.' }
     if (typeof i.uitslag !== 'string' || !UITSLAGEN.has(i.uitslag)) return { deny: 'uitslag must be akkoord, verbeterd or afgekeurd.' }
     const gekozen = typeof i.gekozen === 'number' && i.gekozen >= 0 ? Math.floor(i.gekozen) : 0
-    await ketenLog($, { k: 'uitslag', uitslag: i.uitslag, gekozen, reden: typeof i.reden === 'string' ? i.reden.slice(0, 200) : '' })
+    await ketenLog($, { k: 'uitslag', b: ketenBeurtNr, uitslag: i.uitslag, gekozen, reden: typeof i.reden === 'string' ? i.reden.slice(0, 200) : '' })
 
     return { result: 'Noted.' } as never
   })
@@ -4726,20 +4734,29 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     loopStand.stap = 'log'
     loopStand.begin = Date.now()
+    // the turn this end belongs to; a main turn's end closes it, a subagent's end does not
+    const nr = ketenBeurtNr
+    if (!e.agentId) ketenBeurtNr++
     try {
       const b = e.agentId ? null : await $.session.usage({ breakdown: 'summary' }).then(x => x.context.breakdown ?? null, () => null)
       await logRegel($, beurtRegel({ draad: draadNaam(e.agentId), ms: e.durationMs, reden: e.reason, verzoeken: (stappen.get(e.agentId ?? '') ?? 0) - (beurtBegin.get(e.agentId ?? '') ?? 0), b }))
-      if (e.agentId && ketenHulp.has(e.agentId)) {
+      const hulpBeurt = e.agentId ? ketenHulp.get(e.agentId) : undefined
+      if (e.agentId && hulpBeurt !== undefined) {
         const som = ketenSom.get(e.agentId) ?? { n: 0, uit: 0, usd: 0 }
         const ms = Math.round(e.durationMs ?? 0)
         const goed = e.reason === 'answer'
-        ketenBeurt.hulpVerzoeken += som.n
-        ketenBeurt.hulpUit += som.uit
-        ketenBeurt.hulpUsd += som.usd
-        ketenBeurt.hulpMs += ms
-        if (!goed) ketenBeurt.hulpFout++
+        // done after the turn that started it ended: its numbers stay in its own line, not in the turn running now
+        const na = hulpBeurt !== nr
+        if (!na) {
+          ketenBeurt.hulpVerzoeken += som.n
+          ketenBeurt.hulpUit += som.uit
+          ketenBeurt.hulpUsd += som.usd
+          ketenBeurt.hulpMs += ms
+          if (!goed) ketenBeurt.hulpFout++
+        }
         ketenSom.delete(e.agentId)
-        void ketenLog($, { k: 'hulpklaar', d: draadNaam(e.agentId), ms, reden: logSoort(e.reason, 30), verzoeken: (stappen.get(e.agentId) ?? 0) - (beurtBegin.get(e.agentId) ?? 0), uit: som.uit, usd: r6(som.usd) })
+        ketenHulp.delete(e.agentId)
+        void ketenLog($, { k: 'hulpklaar', b: hulpBeurt, ...(na ? { na: 1 } : {}), d: draadNaam(e.agentId), ms, reden: logSoort(e.reason, 30), verzoeken: (stappen.get(e.agentId) ?? 0) - (beurtBegin.get(e.agentId) ?? 0), uit: som.uit, usd: r6(som.usd) })
       }
       if (!e.agentId) {
         // one line per turn of the main chat in which the chain did something: what the main model and the writers cost, and what went wrong
@@ -4759,7 +4776,7 @@ export const register: Register = on => {
           })
         }
         if (b.hulp > 0 || b.gelezen > 0 || b.leesFout > 0)
-          void ketenLog($, { k: 'beurt', ms: Math.round(e.durationMs ?? 0), reden: logSoort(e.reason, 30), hoofdVerzoeken: hoofd.n, hoofdUit: hoofd.uit, hoofdUsd: r6(hoofd.usd), hulp: b.hulp, hulpVerzoeken: b.hulpVerzoeken, hulpUit: b.hulpUit, hulpUsd: r6(b.hulpUsd), hulpMs: b.hulpMs, hulpFout: b.hulpFout, gelezen: b.gelezen, leesFout: b.leesFout })
+          void ketenLog($, { k: 'beurt', b: nr, open: ketenOpen(nr), ms: Math.round(e.durationMs ?? 0), reden: logSoort(e.reason, 30), hoofdVerzoeken: hoofd.n, hoofdUit: hoofd.uit, hoofdUsd: r6(hoofd.usd), hulp: b.hulp, hulpVerzoeken: b.hulpVerzoeken, hulpUit: b.hulpUit, hulpUsd: r6(b.hulpUsd), hulpMs: b.hulpMs, hulpFout: b.hulpFout, gelezen: b.gelezen, leesFout: b.leesFout })
       }
     } catch {
       // the log book never stands in the way of the answer
