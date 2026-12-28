@@ -16,6 +16,7 @@ import { hulpModel, modelStaat } from './model'
 import { isNodeWeg } from './node'
 import { magHier } from './open'
 import { ovNorm, overnameMeld, overnameStaat } from './overname'
+import { totStop } from './rij'
 import { SAMEN_ZIN, samen } from './samen'
 import { t as tr } from './taal'
 import { BEWAARD, bewaard, keekTerug } from './uitvoer'
@@ -25,14 +26,14 @@ export const haakToolToestemming = (on: On): void => {
   // A chat keeps the tools it began with, also after compacting or a resume: one that began before this has the rarely used ones in every request.
   // Sending a shorter list costs the whole cache once, so that waits for a moment when the cache is cold or the chat was just compacted.
   // Doorwerken: a call that only reads runs where the engine would ask the person.
-  on('tool.check', async ($, e, next) => {
+  on('tool.check', async ($, e, next) => totStop(next.signal, async () => {
     const r = await next(e)
     if (r.decision !== 'ask' || !onschuldig(e.tool, e.input) || (await doorTot($)) === 0) return r
     void logRegel($, { k: 'toegestaan', tool: logSoort(e.tool) })
     await doorLog($, { k: 'toegestaan', tool: e.tool, ...(typeof (e.input as { command?: unknown })?.command === 'string' ? { opdracht: ((e.input as { command: string }).command).slice(0, 200) } : {}) }).catch(() => undefined)
 
     return { ...r, decision: 'allow', reason: tr('tokensaver.ai doorwerken: deze opdracht leest alleen', 'tokensaver.ai keep working: this command only reads') }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'tool.check', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -40,7 +41,7 @@ export const haakToolToestemming = (on: On): void => {
 
 export const haakToolLogboek = (on: On): void => {
   // Every tool call. The first of the tool.call hooks, so the outermost: the log book sees what the others made of the result.
-  on('tool.call', async ($, e, next) => {
+  on('tool.call', async ($, e, next) => totStop(next.signal, async () => {
     const begon = await $.clock.now().catch(() => -1)
     // a chat being taken over: each of its files the AI names in a call counts once
     if (overnameStaat.overname && !overnameStaat.overname.klaar) {
@@ -113,7 +114,7 @@ export const haakToolLogboek = (on: On): void => {
     }
 
     return uitkomst
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -122,7 +123,7 @@ export const haakToolLogboek = (on: On): void => {
 export const haakMeerPerVerzoek = (on: On): void => {
   // More per request (samen.ts): after a row of requests with one reading command each, one line to take the next reads together.
   for (const tool of ['Bash', 'PowerShell'] as const)
-    on('tool.call', { tool }, async ($, e, next) => {
+    on('tool.call', { tool }, async ($, e, next) => totStop(next.signal, async () => {
       const ran = await next(e)
       try {
         const wie = e.agentId ?? ''
@@ -136,7 +137,7 @@ export const haakMeerPerVerzoek = (on: On): void => {
       } catch {
         return ran
       }
-    }).catch(async ($, e, next) => {
+    })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
       return next(e)
     })
@@ -146,7 +147,7 @@ export const haakChatTip = (on: On): void => {
   // A search (Grep) in an earlier chat, a .jsonl under .claude/projects: once per chat and per subagent, how the map reads it for
   // less. Here and not in kaart-hook.mjs: that hook started node for every search, about 90 ms each, for a tip that rarely comes.
   const chatTip = new Set<string>()
-  on('tool.call', { tool: 'Grep' }, async ($, e, next) => {
+  on('tool.call', { tool: 'Grep' }, async ($, e, next) => totStop(next.signal, async () => {
     const ran = await next(e)
     try {
       const wie = e.agentId ?? ''
@@ -166,7 +167,7 @@ export const haakChatTip = (on: On): void => {
       meldVeilig($, 'fout', 'chat-tip', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
       return ran
     }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
     return next(e)
   })

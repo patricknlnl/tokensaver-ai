@@ -20,6 +20,7 @@ import { krapHulp, krapSkills } from './nasamen'
 import { isNodeWeg } from './node'
 import { uitVoor } from './open'
 import { overnameZet } from './overname'
+import { totStop } from './rij'
 import { leesTaal } from './taalkeuze'
 import { waarde } from './tabel'
 import { heeftZin, metZin } from './toernooi'
@@ -34,7 +35,7 @@ const gezegd = atom({ plugin: 'tokensaver-ai', key: 'gezegd' } as const, false)
 export const haakSysteemprompt = (on: On): void => {
   // The tournament sentence at the end of the system prompt, as `--append-system-prompt` put it when it was measured, at level max only.
   // Made once per message of the person, before that message's requests; a subagent has its own prompt and never gets it.
-  on('prompt.compose', async ($, e, next) => {
+  on('prompt.compose', async ($, e, next) => totStop(next.signal, async () => {
     const r = await next(e)
     try {
       if (Array.isArray(e.traits) && e.traits.includes('bare')) return r
@@ -59,7 +60,7 @@ export const haakSysteemprompt = (on: On): void => {
     } catch {
       return r
     }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'prompt.compose', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -68,7 +69,7 @@ export const haakSysteemprompt = (on: On): void => {
 export const haakContext = (on: On): void => {
   // Beta, off unless LeanMap/indexbeeld holds 1: the memory index (MEMORY.md) is not carried as text in every request.
   // It is kept as a file, and one line asks the model to Read it, which gives it back as images. A context block is text only.
-  on('prompt.context', async ($, e, next) => {
+  on('prompt.context', async ($, e, next) => totStop(next.signal, async () => {
     const r = await lesBlok($, await next(e))
     try {
       const m = await map($)
@@ -85,7 +86,7 @@ export const haakContext = (on: On): void => {
     } catch {
       return r
     }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'prompt.context', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -93,7 +94,7 @@ export const haakContext = (on: On): void => {
 
 export const haakBijlage = (on: On): void => {
   // What the engine tells every chat and subagent at its start, in short. The whole text is in a file or comes when it is needed.
-  on('prompt.attachment', async ($, e, next) => {
+  on('prompt.attachment', async ($, e, next) => totStop(next.signal, async () => {
     const r = await next(e)
     const t = r.text
     if (t === null || e.origin.kind !== 'engine' || t.length < 1000 || !['skill_listing', 'deferred_tools_delta', 'mcp_instructions_delta', 'invoked_skills', 'agent_listing_delta'].includes(e.type) || (await uitVoor($, 'begin'))) return r
@@ -127,7 +128,7 @@ export const haakBijlage = (on: On): void => {
     if (n !== t) await eenmaal($, `${e.type}|${e.agentId ?? ''}|${t.length}`, t.length, n.length)
 
     return n === t ? r : { ...r, text: n }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'prompt.attachment', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -135,7 +136,7 @@ export const haakBijlage = (on: On): void => {
 
 export const haakSkill = (on: On): void => {
   // The kaart and lean-browser skills need node for their scripts: without node their text is one line that says so.
-  on('skill.prompt', async ($, e, next) => {
+  on('skill.prompt', async ($, e, next) => totStop(next.signal, async () => {
     const ran = await next(e)
     const gebruik = /^(?:tokensaver-ai:)?(kaart|lean-browser)$/.exec(String(e.skill ?? ''))?.[1]
     if (gebruik) meldVeilig($, 'actie', 'skill', gebruik)
@@ -146,7 +147,7 @@ export const haakSkill = (on: On): void => {
     } catch {
       return ran
     }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'skill.prompt', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -154,7 +155,7 @@ export const haakSkill = (on: On): void => {
 
 export const haakBericht = (on: On): void => {
   // After a switch the model hears it once, with the next message.
-  on('prompt.submit', async ($, e0, next) => {
+  on('prompt.submit', async ($, e0, next) => totStop(next.signal, async () => {
     // a takeover or merge prompt: the chat's files are listed above the prompt until the AI has read them and the turn ends
     await overnameZet($, typeof e0.text === 'string' ? e0.text : '').catch(() => undefined)
     e0 = await koppelIn($, e0)
@@ -173,7 +174,7 @@ export const haakBericht = (on: On): void => {
     void logRegel($, promptRegel(undefined, 'aanuit', regel.length))
 
     return next({ ...e, context: [...(e.context ?? []), regel] })
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'prompt.submit', next.error.kind, next.error.message ?? '')
     return next(e)
   })

@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import { UITVOER_KOP, beeldEnv, beeldStand, beeldVoorModel, leesBeeldUit, loontBeeld, magUitvoerBeeld, padMerk, padSleutel } from './beeld'
 import { beeldLog, logRegel, reden } from './dagboek'
 import { tel } from './kasboek'
-import { leesBeeldKeuze, leesBeeldMeer } from './keuzes'
+import { leesBeeldKeuze, leesBeeldMeer, leesBeeldUitvoer } from './keuzes'
 import { chatId, map, meldVeilig } from './map'
 import { hulpModel, modelStaat, modelVan } from './model'
 import { pythonMetPIL } from './node'
@@ -18,6 +18,9 @@ export const beeldwerkStaat = {
   // Optional, off unless LeanMap/beeldmeer holds 1, and only with the paid part 'beeld' on: more as images where a misread is more
   // likely or was not measured (long output and the summary on Opus, a long WebFetch answer by a file; the summary on Fable too).
   beeldMeerNu: false,
+  // Trial, off unless LeanMap/beelduitvoer holds 1: only long command output as images on Opus too (its middle letter read 210/210 on 5.6),
+  // without the other parts of 'more as images'.
+  beeldUitvoerNu: false,
   beeldAanNu: false, // the switch LeanMap/beeld, as read at the start and at each prompt
   beeldKeuzeNu: '' as '' | '1' | '2', // which models: '1' Fable, '2' Fable and Opus
   tekenend: 0,
@@ -27,6 +30,7 @@ export async function leesBeeld($: EngineInterface) {
   try {
     beeldwerkStaat.beeldKeuzeNu = await leesBeeldKeuze($)
     beeldwerkStaat.beeldMeerNu = await leesBeeldMeer($)
+    beeldwerkStaat.beeldUitvoerNu = await leesBeeldUitvoer($)
     return beeldwerkStaat.beeldKeuzeNu !== '' && (await magHier($, 'beeld'))
   } catch (x) {
     meldVeilig($, 'fout', 'beeld', String((x as Error)?.name || 'stil'), String((x as Error)?.message ?? ''))
@@ -55,8 +59,8 @@ export const MCP_DOET = /tabs_|screenshot|computer|javascript|form_input|navigat
 export const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javascript|form_input|navigate|click|list|search|query|status|create|update|delete|write|publish|edit/i
 
   // Long output that was not shortened, as one image of the text (beeld.ts says when). null: give the text as it is.
-  export async function uitvoerBeeld($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean, erbij = 0) {
-    if (!beeldwerkStaat.beeldAanNu || zelfuitStaat.vanzelf.uit.beeld || !magUitvoerBeeld(modelStaat.hoofdModelNu, e.agentId !== undefined, s.length, hulpModel.get(e.agentId ?? ''), beeldwerkStaat.beeldMeerNu ? beeldwerkStaat.beeldKeuzeNu : '') || beeldwerkStaat.tekenend >= 2) return null
+  export async function uitvoerBeeld($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean, erbij = 0, isOpdracht = false) {
+    if (!beeldwerkStaat.beeldAanNu || zelfuitStaat.vanzelf.uit.beeld || !magUitvoerBeeld(modelStaat.hoofdModelNu, e.agentId !== undefined, s.length, hulpModel.get(e.agentId ?? ''), beeldwerkStaat.beeldMeerNu || (isOpdracht && beeldwerkStaat.beeldUitvoerNu) ? beeldwerkStaat.beeldKeuzeNu : '') || beeldwerkStaat.tekenend >= 2) return null
     const merk = { ...padMerk(pad), ext: 'uitvoer' }
     const bron = pad.replace(/\.txt$/, '.beeld.txt')
     const tekst = `${UITVOER_KOP(pad)}\n${s}${o.stderr ? `\n[stderr]\n${o.stderr}` : ''}`

@@ -2,6 +2,7 @@
 import type { On } from 'claude-code'
 import { paneelBouw } from './paneel-bouw'
 import { paneelGegevens } from './paneel-gegevens'
+import { totStop } from './rij'
 import { tabDelen } from './tab-delen'
 import { tabInstellingen } from './tab-instellingen'
 import { tabOverzicht } from './tab-overzicht'
@@ -11,7 +12,7 @@ export const haakPaneel = (on: On): void => {
   // The settings page: three tabs, so each screen answers one question. Overzicht: what did it save and how is it set.
   // Instellingen: the switches. Verbruik: where the numbers come from. The AI only proposes, the person applies.
   // The id stands here in full (PANEEL in paneelstand.ts): Claude Code reads it from this file, and not from an import, to know which pane this hook is for.
-  on('ui.render', { component: 'Pane', requestId: 'tokensaver-instellingen' }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: 'tokensaver-instellingen' }, async ($, e, next) => totStop(next.signal, async () => {
     const g = await paneelGegevens($, e)
     const b = paneelBouw($, g)
     if (g.p.tab === 'instellingen') return tabInstellingen($, g, b)
@@ -19,5 +20,5 @@ export const haakPaneel = (on: On): void => {
     if (g.p.tab === 'verbruik') return tabVerbruik($, g, b)
 
     return tabOverzicht($, g, b)
-  })
+  }))
 }

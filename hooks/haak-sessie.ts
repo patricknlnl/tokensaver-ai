@@ -10,10 +10,10 @@ import { BEELD_NAAM, BEELD_SCHEMA, BEELD_TEKST } from './beeld'
 import { beeldwerkStaat, leesBeeld } from './beeldwerk'
 import { zetCache5 } from './cache5'
 import { chatlijstStaat } from './chatlijst'
-import { bewaarLog, logRegel, ruimLog } from './dagboek'
+import { bewaarLog, logRegel, logRij, ruimLog } from './dagboek'
 import { zetZoek } from './gesprek'
 import { logInstelling } from './instellog'
-import { beginDelen, bewaarKas } from './kasboek'
+import { beginDelen, bewaarKas, kasRij } from './kasboek'
 import { KETEN_NAAM, KETEN_SCHEMA, KETEN_TEKST, UITSLAG_NAAM, UITSLAG_SCHEMA, UITSLAG_TEKST } from './keten'
 import { ketenStart } from './ketenlog'
 import { leesCache5, leesKetenDrempel, leesTabel } from './keuzes'
@@ -25,6 +25,7 @@ import { zorgModel } from './model'
 import { kijkVersie } from './nieuw'
 import { kijkNode, nodeStaat, pythonMetPIL } from './node'
 import { openHier } from './open'
+import { totStop } from './rij'
 import { haalStand, onderhoudTegoed, stuurAf } from './server'
 import { t as tr } from './taal'
 import { leesTaal } from './taalkeuze'
@@ -38,7 +39,7 @@ import { vraagWelkom, welkomStaat } from './welkom'
 import { bewaarSchade, isVanzelfUit, laadVanzelf } from './zelfuit'
 
 export const haakSessie = (on: On): void => {
-  on('session.start', async ($, e, next) => {
+  on('session.start', async ($, e, next) => totStop(next.signal, async () => {
     anderenStaat.anderenNamen = null
     anderenStaat.anderenBoeken = null
     chatlijstStaat.deelLijst = null
@@ -73,7 +74,11 @@ export const haakSessie = (on: On): void => {
       await $.tool.register({ name: KETEN_NAAM, description: KETEN_TEKST, inputSchema: KETEN_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
       await $.tool.register({ name: UITSLAG_NAAM, description: UITSLAG_TEKST, inputSchema: UITSLAG_SCHEMA, isReadOnly: true, isDeferred: false }).catch(() => undefined)
     }
-    await zetZoek($).catch(f => meldVeilig($, 'fout', 'kortsamen', 'aanmelden', f instanceof Error ? f.message : String(f)))
+    await zetZoek($).catch(f => {
+      const tekst = f instanceof Error ? f.message : String(f)
+      // a process without a session (the engine says so itself): nothing to search there, and nothing wrong
+      if (!/not available in this mode/.test(tekst)) meldVeilig($, 'fout', 'kortsamen', 'aanmelden', tekst)
+    })
     const nu = await leesVers($)
     void zetVenster($).catch(() => undefined) // not awaited: the start of a session does not wait for it; off puts back the window there was
     // trial cache5m (cache5.ts): off unless LeanMap/cache5m holds 1; logged at each start while on
@@ -130,12 +135,16 @@ export const haakSessie = (on: On): void => {
     })
 
     return next(e)
-  })
+  }))
   // What is still in memory of the log book goes to disk when the session ends (at most 2 seconds).
-  on('session.end', async ($, e, next) => {
+  on('session.end', async ($, e, next) => totStop(next.signal, async () => {
     // and what was taken off here goes to the server (tegoed per account), within the same wait
-    await Promise.race([Promise.all([bewaarLog($), stuurAf($, true).catch(() => undefined), meldStuur($, true).catch(() => undefined)]), $.clock.sleep(2000).catch(() => undefined)])
+    // counts still on their way in the background (rij.ts) go to disk too
+    const kas = kasRij.isBezig()
+      ? kasRij.na().then(() => bewaarKas($)).then(() => bewaarBoek($)).then(() => bewaarSpaar($)).catch(() => undefined)
+      : undefined
+    await Promise.race([Promise.all([kas, bewaarLog($).then(() => logRij.na()), stuurAf($, true).catch(() => undefined), meldStuur($, true).catch(() => undefined)]), $.clock.sleep(2000).catch(() => undefined)])
 
     return next(e)
-  })
+  }))
 }

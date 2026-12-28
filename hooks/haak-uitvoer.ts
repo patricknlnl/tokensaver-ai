@@ -9,6 +9,7 @@ import { isLezen, kort, slaOver } from './kort'
 import { promptRegel } from './logboek'
 import { map, meldVeilig } from './map'
 import { magHier } from './open'
+import { totStop } from './rij'
 import { waarde } from './tabel'
 import { bewaard, keekTerug, uitGezien } from './uitvoer'
 import { inStukken, isWachten } from './wacht'
@@ -20,7 +21,7 @@ export const haakUitvoer = (on: On): void => {
   const eerder = new Map<string, number>() // shortened commands of this chat, to take off a later #full
   const naamVan = new Map<string, string>() // shortened command -> its kept output
   for (const tool of ['Bash', 'PowerShell'] as const)
-    on('tool.call', { tool }, async ($, e, next) => {
+    on('tool.call', { tool }, async ($, e, next) => totStop(next.signal, async () => {
       // a subagent that only waits: the wait is cut before its five-minute cache lapses (wacht.ts); part of keeping warm
       let isGeknipt = false
       try {
@@ -80,7 +81,7 @@ export const haakUitvoer = (on: On): void => {
       const pad = `${(await map($)).replaceAll('\\', '/')}/LeanMap/uit/${naam}.txt`
       const t = kort(s, pad, lezen)
       if (t === s) {
-        const beeld = await uitvoerBeeld($, e, o, s, pad, lezen).catch(() => null)
+        const beeld = await uitvoerBeeld($, e, o, s, pad, lezen, 0, true).catch(() => null)
         if (beeld) return { result: beeld, ...(ran.context ? { context: ran.context } : {}) } as never
         reden(lezen ? 'lezen' : 'middel', lang)
         if (!lezen || s.length <= waarde<number>('GRENS') || tip) return ran
@@ -99,7 +100,7 @@ export const haakUitvoer = (on: On): void => {
       await telSchade($, 'kort', 1, 0).catch(() => undefined)
 
       return { result: { ...o, stdout: t }, ...(ran.context ? { context: ran.context } : {}) }
-    }).catch(async ($, e, next) => {
+    })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
       return next(e)
     })

@@ -9,12 +9,13 @@ import { logRegel } from './dagboek'
 import { samengevat, vensterErbij } from './geld'
 import { gesprekStaat, leesKort, samenZoekbaar, vooraf } from './gesprek'
 import { vandaag } from './getallen'
-import { kasboekStaat, laadKas } from './kasboek'
+import { kasRij, kasboekStaat, laadKas } from './kasboek'
 import { ketenBron } from './ketenlog'
 import { leesLesAan, lesVoorInstructie, lessenUit } from './lesboek'
 import { draadNaam, r6, soort as logSoort, tokensVan } from './logboek'
 import { chatId, meldVeilig } from './map'
 import { compactKost, modelVan, zorgModel } from './model'
+import { totStop } from './rij'
 import { boekSpaar, deelSamengevat } from './spaar'
 import type { Deel } from './spaar'
 import { spaarboekStaat } from './spaarboek'
@@ -26,7 +27,7 @@ import { ctxNu, drempelVoor, vensterkeusStaat, wachtKost } from './vensterkeus'
 import { naSamenKort, samenvatBeeld } from './verderkort'
 
 export const haakSamenvat = (on: On): void => {
-  on('session.compact', async ($, e, next) => {
+  on('session.compact', async ($, e, next) => totStop(next.signal, async () => {
     await zorgModel($).catch(() => undefined)
     const draad = e.agentId ?? ''
     const kort = gesprekStaat.zoekHier && e.agentId === undefined && (await leesKort($).catch(() => false))
@@ -69,42 +70,40 @@ export const haakSamenvat = (on: On): void => {
     const voor = ctxNu.get(draad) ?? r.tokensBefore ?? null
     ctxNu.delete(draad)
     // in line with the requests' counts (reken), so a subagent's request counted at the same time does not undo it
-    kasboekStaat.rij = kasboekStaat.rij
-      .then(async () => {
-        let g = samengevat(await laadKas($), draad)
-        if (kasboekStaat.delen) for (const n of Object.keys(kasboekStaat.delen)) kasboekStaat.delen[n] = deelSamengevat(kasboekStaat.delen[n] as Deel, draad)
-        // compacting earlier: a compaction the plugin's window caused costs its request, and starts or moves the loop's shadow
-        const v = vensterCompact(schaduwVan(g, draad), drempelVoor(modelVan(draad)), voor, eigenKost, e.trigger === 'auto', vensterkeusStaat.standaard !== null && isAangevuld, isDubbel ? wacht : 0)
-        g = metSchaduw(vensterErbij(g, v.usd), draad, v.schaduw)
-        kasboekStaat.kas = g
-        kasboekStaat.vuil = true
-        await logRegel($, {
-          k: 'compact',
-          d: draadNaam(e.agentId),
-          trigger: logSoort(e.trigger, 20),
-          ...tokensVan(r.usage),
-          usd: kost === null ? null : r6(kost),
-          ...(voor !== null ? { voor } : {}),
-          ...(typeof r.tokensAfter === 'number' ? { na: r.tokensAfter } : {}),
-          ...(v.usd !== 0 ? { venster: r6(v.usd) } : {}),
-          ...(isDubbel ? { dubbel: 1 } : {}),
-          ...(isAangevuld ? { zoekbaar: 1 } : {}),
-        })
-        if (v.usd !== 0)
-          try {
-            spaarboekStaat.spaar = boekSpaar(spaarboekStaat.spaar, await vandaag($), 'venster', await spaarBron($), v.usd, 0)
-            spaarboekStaat.spaarVuil = true
-          } catch {
-            // the day book never stands in the way of the cash book
-          }
+    void kasRij.doe(async () => {
+      let g = samengevat(await laadKas($), draad)
+      if (kasboekStaat.delen) for (const n of Object.keys(kasboekStaat.delen)) kasboekStaat.delen[n] = deelSamengevat(kasboekStaat.delen[n] as Deel, draad)
+      // compacting earlier: a compaction the plugin's window caused costs its request, and starts or moves the loop's shadow
+      const v = vensterCompact(schaduwVan(g, draad), drempelVoor(modelVan(draad)), voor, eigenKost, e.trigger === 'auto', vensterkeusStaat.standaard !== null && isAangevuld, isDubbel ? wacht : 0)
+      g = metSchaduw(vensterErbij(g, v.usd), draad, v.schaduw)
+      kasboekStaat.kas = g
+      kasboekStaat.vuil = true
+      await logRegel($, {
+        k: 'compact',
+        d: draadNaam(e.agentId),
+        trigger: logSoort(e.trigger, 20),
+        ...tokensVan(r.usage),
+        usd: kost === null ? null : r6(kost),
+        ...(voor !== null ? { voor } : {}),
+        ...(typeof r.tokensAfter === 'number' ? { na: r.tokensAfter } : {}),
+        ...(v.usd !== 0 ? { venster: r6(v.usd) } : {}),
+        ...(isDubbel ? { dubbel: 1 } : {}),
+        ...(isAangevuld ? { zoekbaar: 1 } : {}),
       })
-      .catch(() => undefined)
+      if (v.usd !== 0)
+        try {
+          spaarboekStaat.spaar = boekSpaar(spaarboekStaat.spaar, await vandaag($), 'venster', await spaarBron($), v.usd, 0)
+          spaarboekStaat.spaarVuil = true
+        } catch {
+          // the day book never stands in the way of the cash book
+        }
+    })
     if (e.agentId !== undefined) return r
     beurtStaat.gecompact = true
     if (e.trigger === 'manual' && !toollijstStaat.opnieuw && !(await lees($))) await nieuweLijst($)
 
     return r
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'session.compact', next.error.kind, next.error.message ?? '')
     return next(e)
   })

@@ -12,6 +12,7 @@ import { chatId, map, meldVeilig } from './map'
 import { hulpModel, modelStaat, modelVan } from './model'
 import { pythonMetPIL } from './node'
 import { webTekst, zoekTekst } from './plak'
+import { totStop } from './rij'
 import { waarde } from './tabel'
 import { extraRonde } from './toollijst'
 import { telSchade, zelfuitStaat } from './zelfuit'
@@ -22,7 +23,7 @@ export const haakKoppelingBeeld = (on: On): void => {
   // Agent) the engine reads `result`, which has no place for an image. Not the plugin's own tools, not on an error, not when the answer
   // is not plain text, and not for tools whose answer is used letter by letter in the next call (element refs to click, ids from a
   // list or a search): a misread there acts on the wrong thing. The text is kept in LeanMap/uit for an exact read.
-  on('tool.run', async ($, e, next) => {
+  on('tool.run', async ($, e, next) => totStop(next.signal, async () => {
     const ran = await next(e)
     try {
       const tool = String((e as { tool?: unknown }).tool ?? '')
@@ -110,7 +111,7 @@ export const haakKoppelingBeeld = (on: On): void => {
     } catch {
       return ran
     }
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'tool.run', next.error.kind, next.error.message ?? '')
     return next(e)
   })
@@ -120,7 +121,7 @@ export const haakLeesBeeld = (on: On): void => {
   // Enforced: a Read of a whole text or code file is answered with images of it (beeld.ts says when not, and in which letters).
   // Whatever goes wrong or does not pay, Read itself answers. At most two drawings at a time: a row of subagents that all read
   // at once must not start a row of Pythons.
-  on('tool.run', { tool: 'Read' }, async ($, e, next) => {
+  on('tool.run', { tool: 'Read' }, async ($, e, next) => totStop(next.signal, async () => {
     const i = e as unknown as { file_path?: unknown; offset?: unknown; limit?: unknown; pages?: unknown; agentId?: string; tool_use_id: string }
     const pad = typeof i.file_path === 'string' ? i.file_path : ''
     const k = padSleutel(pad)
@@ -190,14 +191,14 @@ export const haakLeesBeeld = (on: On): void => {
     })
 
     return { result: { type: 'text', file: { filePath: pad, content: kop, numLines: u.regels, startLine: 1, totalLines: totaal } }, content: [{ type: 'text', text: kop }, ...beelden] } as never
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'tool.run', next.error.kind, next.error.message ?? '')
     return next(e)
   })
 }
 
 export const haakBeeldTool = (on: On): void => {
-  on('tool.run', { tool: BEELD_TOOL }, async ($, e) => {
+  on('tool.run', { tool: BEELD_TOOL }, async ($, e, next) => totStop(next.signal, async () => {
     meldVeilig($, 'actie', 'tool', 'beeld')
     const i = e as unknown as { path?: unknown; offset?: unknown; limit?: unknown; agentId?: string; tool_use_id: string }
     if (typeof i.path !== 'string' || !i.path) return { deny: 'path is missing' }
@@ -252,5 +253,5 @@ export const haakBeeldTool = (on: On): void => {
     })
 
     return { result: kop, content: [{ type: 'text', text: kop }, ...beelden] } as never
-  })
+  }))
 }

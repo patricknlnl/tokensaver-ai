@@ -10,18 +10,19 @@ import { leesBesteedUit, leesGrens, leesKeten } from './keuzes'
 import { draadNaam, soort as logSoort } from './logboek'
 import { meldVeilig } from './map'
 import { verlaagd, vrij, zelfLager } from './model'
+import { totStop } from './rij'
 import { waarde } from './tabel'
 
 export const haakHulpagent = (on: On): void => {
   // Agents of one kind started together: the first writes the cache, the others follow a few seconds later and read it.
   const starts = new Map<string, { eerste: number; laatst: number }>()
-  on('agent.report', async ($, e, next) => {
+  on('agent.report', async ($, e, next) => totStop(next.signal, async () => {
     const r = await next(e)
     const tekst = await verslag($, e, r).catch(() => null)
 
     return tekst === null ? r : { ...r, text: tekst }
-  })
-  on('agent.spawn', async ($, e, next) => {
+  }))
+  on('agent.spawn', async ($, e, next) => totStop(next.signal, async () => {
     let wacht = 0 // ms this start waited, so that the first of its kind could write the cache
     const gestart = await (async () => {
       if (e.fork || e.subagentType === 'fork' || e.isTeammate) {
@@ -102,7 +103,7 @@ export const haakHulpagent = (on: On): void => {
     }
 
     return gestart
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'agent.spawn', next.error.kind, next.error.message ?? '')
     return next(e)
   })

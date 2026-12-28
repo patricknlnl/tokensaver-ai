@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import { logRegel } from './dagboek'
 import { schoon, soort as logSoort } from './logboek'
 import { chatId, map, meldVeilig } from './map'
+import { maakRij } from './rij'
 import { schrijfAls, versieVan } from './schrijf'
 import { waarde } from './tabel'
 
@@ -45,18 +46,15 @@ async function ketenErbij($: EngineInterface, pad: string, regel: string) {
 
   return false
 }
-let ketenRij: Promise<unknown> = Promise.resolve()
+const ketenRij = maakRij()
 export function ketenLog($: EngineInterface, regel: Record<string, unknown>) {
   void logRegel($, { k: 'keten', wat: logSoort(regel.k, 20), ...schoon(regel) })
-  ketenRij = ketenRij
-    .then(async () => {
-      const pad = `${await map($)}/LeanMap/keten.jsonl`
-      const tekst = JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), chat: (await chatId($).catch(() => '')).slice(0, 8), ...regel })
-      if (!(await ketenErbij($, pad, tekst))) await logRegel($, { k: 'ketenmis', wat: logSoort(regel.k, 20) })
-    })
-    .catch(() => undefined)
 
-  return ketenRij
+  return ketenRij.doe(async () => {
+    const pad = `${await map($)}/LeanMap/keten.jsonl`
+    const tekst = JSON.stringify({ t: new Date(await $.clock.now()).toISOString(), chat: (await chatId($).catch(() => '')).slice(0, 8), ...regel })
+    if (!(await ketenErbij($, pad, tekst))) await logRegel($, { k: 'ketenmis', wat: logSoort(regel.k, 20) })
+  })
 }
 // Test phase of the chain: what keten-rapport.mjs needs to say whether it worked in a chat: the start (threshold, version, loaded from the
 // source folder or from an installed copy), the instruction put in the prompt, each subagent started and done. Numbers and kinds only, no

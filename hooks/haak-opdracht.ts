@@ -11,6 +11,7 @@ import { leesTegoedHier } from './krediet'
 import { map, meldVeilig } from './map'
 import { codeVan, vensterVan, wensVan } from './opdracht'
 import { geenPaneel, openPaneel } from './paneelstand'
+import { totStop } from './rij'
 import { tekst, zet } from './schakel'
 import { t as tr } from './taal'
 import { leesTaal } from './taalkeuze'
@@ -19,7 +20,7 @@ import { kiesVensterKeuze, vensterNaam, vensterNuTekst, vensterStand } from './v
 import { voerCodeIn } from './welkom'
 
 export const haakOpdracht = (on: On): void => {
-  on('command.run', { command: 'tokensaver' }, async ($, e) => {
+  on('command.run', { command: 'tokensaver' }, async ($, e, next) => totStop(next.signal, async () => {
     await leesTaal($).catch(() => undefined)
     // English and Dutch words both work: the English ones are turned into the Dutch ones (opdracht.ts)
     const wens = wensVan(e.args ?? '')
@@ -134,5 +135,5 @@ export const haakOpdracht = (on: On): void => {
         `Dollars at the official API prices of ${PRIJSDATUM}; the rows the amount is made of are kept per chat in LeanMap/geld-<chat>.json.`,
       )}`,
     }
-  })
+  }))
 }

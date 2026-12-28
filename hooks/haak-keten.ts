@@ -9,12 +9,13 @@ import { draadNaam } from './logboek'
 import { map, meldVeilig } from './map'
 import { modelStaat } from './model'
 import { pythonMetPIL } from './node'
+import { totStop } from './rij'
 import { waarde } from './tabel'
 
 export const haakKeten = (on: On): void => {
   // keten: begin. De keten (bèta): het werk van schrijvers als één dicht beeld. Alleen het beeld-deel telt, als beeld (beeld-tel, actie 'keten').
   // Goedkopere schrijvers tellen nooit, en er wordt niets geboekt of afgerekend (audit B60 bewaakt dat).
-  on('tool.run', { tool: KETEN_TOOL }, async ($, e) => {
+  on('tool.run', { tool: KETEN_TOOL }, async ($, e, next) => totStop(next.signal, async () => {
     meldVeilig($, 'actie', 'tool', 'keten')
     const i = e as unknown as { oplossingen?: unknown; toetsen?: unknown; tool_use_id: string }
     if (!(await leesKeten($))) return { deny: 'The chain (keten) is off. Read the work with Read.' }
@@ -115,8 +116,8 @@ export const haakKeten = (on: On): void => {
     }
 
     return { result: kopTekst, content: [{ type: 'text', text: kopTekst }, ...beelden, ...(lijstTekst ? [{ type: 'text', text: `Exact, per line:\n${lijstTekst}` }] : [])] } as never
-  })
-  on('tool.run', { tool: UITSLAG_TOOL }, async ($, e) => {
+  }))
+  on('tool.run', { tool: UITSLAG_TOOL }, async ($, e, next) => totStop(next.signal, async () => {
     meldVeilig($, 'actie', 'tool', 'keten_uitslag')
     const i = e as unknown as { gekozen?: unknown; uitslag?: unknown; reden?: unknown }
     if (!(await leesKeten($))) return { deny: 'The chain (keten) is off.' }
@@ -125,6 +126,6 @@ export const haakKeten = (on: On): void => {
     await ketenLog($, { k: 'uitslag', b: ketenlogStaat.ketenBeurtNr, uitslag: i.uitslag, gekozen, reden: typeof i.reden === 'string' ? i.reden.slice(0, 200) : '' })
 
     return { result: 'Noted.' } as never
-  })
+  }))
   // keten: eind
 }

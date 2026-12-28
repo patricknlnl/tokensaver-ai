@@ -5,22 +5,23 @@ import { gesprekMap, leesKort } from './gesprek'
 import { leesLesAan, leesLessenBestand, lesGezien } from './lesboek'
 import { pastLessen } from './lessen'
 import { chatId, meldVeilig } from './map'
+import { totStop } from './rij'
 import { ZOEK_TOOL, zoekTekst as zoekGesprek } from './terugzoek'
 
 export const haakZoekMag = (on: On): void => {
   // It only reads the file this plugin keeps of this chat, so the engine's own question is skipped: a refusal at that moment leaves
   // Claude without what the short summary left out. A rule or a hook of the person's own (allow, ask or deny) still decides.
-  on('tool.check', { tool: ZOEK_TOOL }, async ($, e, next) => {
+  on('tool.check', { tool: ZOEK_TOOL }, async ($, e, next) => totStop(next.signal, async () => {
     const v = await next(e)
 
     return v.decision === 'ask' && v.rule === undefined && v.hook === undefined && v.plugin === undefined ? { decision: 'allow' as const } : v
-  })
+  }))
 }
 
 export const haakLessenBijFout = (on: On): void => {
   // lessen (see above): a failed Bash or PowerShell result brings the faults whose words stand in it, each once per chat, beside the result.
   for (const tool of ['Bash', 'PowerShell']) {
-    on('tool.call', { tool }, async ($, e, next) => {
+    on('tool.call', { tool }, async ($, e, next) => totStop(next.signal, async () => {
       const ran = await next(e)
       try {
         const w = ran as { deny?: string; isError?: boolean; text?: string; context?: readonly string[] }
@@ -41,12 +42,12 @@ export const haakLessenBijFout = (on: On): void => {
 
         return ran
       }
-    })
+    }))
   }
 }
 
 export const haakZoek = (on: On): void => {
-  on('tool.run', { tool: ZOEK_TOOL }, async ($, e) => {
+  on('tool.run', { tool: ZOEK_TOOL }, async ($, e, next) => totStop(next.signal, async () => {
     meldVeilig($, 'actie', 'tool', 'search_earlier')
     const i = e as unknown as { query?: unknown; chat?: unknown }
     if (typeof i.query !== 'string' || i.query.trim() === '') return { deny: 'query is missing' }
@@ -63,7 +64,7 @@ export const haakZoek = (on: On): void => {
     await logRegel($, { k: 'kortsamen', wat: 'gezocht', tekens: heel.length, uit: uit.length, gevonden: uit.startsWith('[piece') ? 1 : 0 })
 
     return { result: uit } as never
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'tool.run', next.error.kind, next.error.message ?? '')
     return next(e)
   })

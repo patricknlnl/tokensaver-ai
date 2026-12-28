@@ -7,6 +7,7 @@ import type { Geld } from './geld'
 import { dagVan } from './getallen'
 import { woord } from './logboek'
 import { chatId, map } from './map'
+import { maakRij } from './rij'
 import { TELLERS, isDeel, leegDeel } from './spaar'
 import type { Deel } from './spaar'
 
@@ -32,12 +33,13 @@ export const kasboekStaat = {
   kas: null as Geld | null,
   inTotaal: 0, // dollars of this chat that the sum of all chats already holds
   vuil: false,
-  // Counts what shortening left out; calls wait for each other so no count is lost within this chat.
-  rij: Promise.resolve() as Promise<unknown>,
   // What was really saved, per day and per part: LeanMap/bespaard.json, one file for all chats. Each part's counter is followed apart,
   // with the same sum the cash book makes of all of them together.
   delen: null as Record<string, Deel> | null,
 }
+
+// Everything that changes the cash book or the counters goes through this queue, one after another, so no count is lost within this chat.
+export const kasRij = maakRij()
 
 export async function laadKas($: EngineInterface): Promise<Geld> {
   if (kasboekStaat.kas) return kasboekStaat.kas
@@ -73,7 +75,8 @@ export async function leesTotaal($: EngineInterface) {
 }
 export function tel($: EngineInterface, voor: number, na: number, soort: 'kort' | 'start' | 'beeld-tel' = 'kort', actie = '') {
   void logRegel($, { k: 'bespaard', wat: soort, ...(actie ? { actie: woord(actie) } : {}), voor, na })
-  kasboekStaat.rij = kasboekStaat.rij.then(async () => {
+
+  return kasRij.doe(async () => {
     const m = await map($)
     const id = (await $.session.id()).replace(/[^\w-]/g, '').slice(0, 40)
     for (const pad of [`${m}/LeanMap/${soort}-${id}.json`, `${m}/LeanMap/${soort}${soort === 'beeld-tel' ? await eigen($) : ''}.json`]) {
@@ -86,9 +89,7 @@ export function tel($: EngineInterface, voor: number, na: number, soort: 'kort' 
       }
       await $.fs.write(pad, JSON.stringify({ n: t.n + 1, inG: t.inG + Math.ceil(na / 2.05), inZ: t.inZ + Math.ceil(voor / 2.05) }))
     }
-  }).catch(() => undefined)
-
-  return kasboekStaat.rij
+  })
 }
 export async function tellers($: EngineInterface) {
   const m = await map($)
@@ -124,7 +125,7 @@ export async function beginDelen($: EngineInterface) {
 }
 let totaalMis = 0
 export function bewaarKas($: EngineInterface) {
-  kasboekStaat.rij = kasboekStaat.rij.then(async () => {
+  return kasRij.doe(async () => {
     if (!kasboekStaat.kas || !kasboekStaat.vuil) return
     kasboekStaat.vuil = false
     const g = kasboekStaat.kas
@@ -143,7 +144,5 @@ export function bewaarKas($: EngineInterface) {
     const t = heel ?? { usd: 0, sinds: g.sinds }
     await $.fs.write(`${m}/LeanMap/geld${await eigen($)}.json`, JSON.stringify({ usd: t.usd + g.usd - kasboekStaat.inTotaal, sinds: t.sinds }))
     kasboekStaat.inTotaal = g.usd
-  }).catch(() => undefined)
-
-  return kasboekStaat.rij
+  })
 }

@@ -5,7 +5,7 @@ import { logRegel } from './dagboek'
 import { erbij, isUur, kostErbij, kosten, modelWinst, stap, vensterErbij, volNaam } from './geld'
 import type { Verbruik } from './geld'
 import { vandaag } from './getallen'
-import { beginDelen, kasboekStaat, laadKas, tellers, van } from './kasboek'
+import { beginDelen, kasRij, kasboekStaat, laadKas, tellers, van } from './kasboek'
 import { deelErbij, draadNaam } from './logboek'
 import type { Deel as LogDeel } from './logboek'
 import { chatId } from './map'
@@ -20,7 +20,7 @@ import { ctxNu, drempelVoor, hermeet } from './vensterkeus'
 
 // One answered request: what the tokens left out were worth in it. Waits for the counts before it.
 export function reken($: EngineInterface, draad: string, u: Verbruik, log?: { deel: LogDeel; kas: number }) {
-  kasboekStaat.rij = kasboekStaat.rij.then(async () => {
+  return kasRij.doe(async () => {
     const g = await laadKas($)
     const nu = await van($, `-${await chatId($)}`)
     kasboekStaat.kas = stap(g, draad, u, nu.in, nu.uit)
@@ -88,7 +88,5 @@ export function reken($: EngineInterface, draad: string, u: Verbruik, log?: { de
     } catch {
       // the day book never stands in the way of the cash book
     }
-  }).catch(() => undefined)
-
-  return kasboekStaat.rij
+  })
 }

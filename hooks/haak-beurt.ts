@@ -12,7 +12,7 @@ import { kosten } from './geld'
 import { vandaag } from './getallen'
 import { telOp } from './instel'
 import { logInstelling } from './instellog'
-import { bewaarKas } from './kasboek'
+import { bewaarKas, kasRij } from './kasboek'
 import { ketenBeurtLeeg, ketenHulp, ketenLog, ketenOpen, ketenSom, ketenTel, ketenlogStaat } from './ketenlog'
 import { DENK, leesDenk } from './keuzes'
 import { beurtRegel, deelErbij, draadNaam, r6, soort as logSoort, verzoekRegel } from './logboek'
@@ -25,6 +25,7 @@ import { kijkVersie } from './nieuw'
 import { overnameMeld, overnameStaat } from './overname'
 import { winstNu } from './pauze'
 import { reken } from './reken'
+import { totStop } from './rij'
 import { GESCHAT, boekSpaar, denkGeschat } from './spaar'
 import { spaarboekStaat } from './spaarboek'
 import { loopStappen, stand as loopStand } from './stappen'
@@ -34,6 +35,8 @@ import { gered, gezien } from './warm'
 import { planPauze, planWarm, stopPauze, stopWarm, warmhoudStaat } from './warmhoud'
 import { kijkVanzelf, weekMelding } from './weekblik'
 import { bewaarSchade } from './zelfuit'
+
+const KAS_WACHT_MS = 5000 // under the 10 s the engine gives a hook
 
 export const haakBeurtStap = (on: On): void => {
   // Every answered request, of the main chat and of subagents: the dollars are counted from what the API reports.
@@ -102,16 +105,19 @@ export const haakBeurtStap = (on: On): void => {
         // counting never stands in the way of the answer
       }
     if (r?.usage) ketenTel(e.agentId ?? '', r.usage.output_tokens ?? 0, kosten(r.usage.model, r.usage))
-    if (r?.usage)
-      try {
-        await logRegel(
+    if (r?.usage) {
+      const u = r.usage
+      const n = stappen.get(e.agentId ?? '') ?? 0
+      // behind the count of this request (reken) in the same queue: that count fills in deel and kas
+      await kasRij.doe(() =>
+        logRegel(
           $,
           verzoekRegel({
             draad: draadNaam(e.agentId),
-            u: r.usage,
-            usd: kosten(r.usage.model, r.usage),
+            u,
+            usd: kosten(u.model, u),
             ms: klaar >= 0 ? klaar - begon : -1,
-            n: stappen.get(e.agentId ?? '') ?? 0,
+            n,
             deel: logVerzoek.deel,
             kas: logVerzoek.kas,
             effort: gestuurd,
@@ -119,17 +125,16 @@ export const haakBeurtStap = (on: On): void => {
             stop: r.stopReason,
             tools: r.toolUses?.length,
           }),
-        )
-      } catch {
-        // the log book never stands in the way of the answer
-      }
+        ),
+      )
+    }
 
     return r
   })
 }
 
 export const haakBeurtBegin = (on: On): void => {
-  on('turn.start', async ($, e, next) => {
+  on('turn.start', async ($, e, next) => totStop(next.signal, async () => {
     beurtBegin.set(e.agentId ?? '', stappen.get(e.agentId ?? '') ?? 0)
     if (e.agentId === undefined) {
       void kijkVersie($).catch(() => undefined)
@@ -143,14 +148,14 @@ export const haakBeurtBegin = (on: On): void => {
     }
 
     return next(e)
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'turn.start', next.error.kind, next.error.message ?? '')
     return next(e)
   })
 }
 
 export const haakBeurtKlaar = (on: On): void => {
-  on('turn.complete', async ($, e, next) => {
+  on('turn.complete', async ($, e, next) => totStop(next.signal, async () => {
     loopStand.stap = 'log'
     loopStand.begin = Date.now()
     // the turn this end belongs to; a main turn's end closes it, a subagent's end does not
@@ -205,6 +210,8 @@ export const haakBeurtKlaar = (on: On): void => {
     if (!e.agentId) {
       beurtStaat.bezig = false
       afsluit.push(
+        // the counts of the requests first, or what follows saves the books without them; at most KAS_WACHT_MS of the hook's own time
+        ['kasRij', async () => (kasRij.isBezig() ? Promise.race([kasRij.na(), $.clock.sleep(KAS_WACHT_MS)]) : undefined)],
         ['bewaarKas', async () => bewaarKas($)],
         ['bewaarBoek', () => bewaarBoek($).catch(() => undefined)],
         ['bewaarSpaar', () => bewaarSpaar($).catch(() => undefined)],
@@ -232,7 +239,7 @@ export const haakBeurtKlaar = (on: On): void => {
     void meldStuur($).catch(() => undefined) // at most once an hour (meld.ts)
 
     return next(e)
-  }).catch(async ($, e, next) => {
+  })).catch(async ($, e, next) => {
     meldVeilig($, 'fout', 'turn.complete', next.error.kind, `${next.error.message ?? ''} | stap ${loopStand.stap} | ${Math.round((Date.now() - loopStand.begin) / 1000)}s`)
     return next(e)
   })

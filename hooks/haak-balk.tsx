@@ -4,11 +4,12 @@ import { lees, leesUit } from './aanuit'
 import { balk, leesTelstand } from './balk'
 import { overnameStaat } from './overname'
 import { geenPaneel, openPaneel } from './paneelstand'
+import { totStop } from './rij'
 import { zet } from './schakel'
 import { t as tr } from './taal'
 
 export const haakBalk = (on: On): void => {
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => totStop(next.signal, async () => {
     if (e.props.hasSurvey) return next(e)
     const isUit = await leesUit($)
     const x = await leesTelstand($)
@@ -54,5 +55,5 @@ export const haakBalk = (on: On): void => {
       </Box>
       </Box>
     )
-  })
+  }))
 }

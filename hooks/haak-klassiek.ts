@@ -4,35 +4,36 @@ import { KOPPEL_MERK } from './koppel'
 import { meldVeilig } from './map'
 import { kaartHook } from './node'
 import { openHier } from './open'
+import { totStop } from './rij'
 
 export const haakKlassiek = (on: On): void => {
   // The classic SessionStart can come before session.start, and kaart-hook.mjs (a settings hook, beneath the modules in that chain) reads
   // LeanMap/open.json then: on the very first chat on a computer the file was not there yet and the map stayed shut for that chat's start.
   // Writing it here, before the hooks beneath run, puts it there in time. Nothing else changes: no file still means the technique stays shut.
   try {
-    on('classic.SessionStart', async ($, e, next) => {
+    on('classic.SessionStart', async ($, e, next) => totStop(next.signal, async () => {
       await openHier($).catch(() => undefined)
       const ran = await next(e)
       const h = await kaartHook($, { ...e })
       return typeof h?.additionalContext === 'string' ? { ...ran, additionalContext: [...(ran.additionalContext ?? []), h.additionalContext] } : ran
-    }).catch(async ($, e, next) => {
+    })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'classic.SessionStart', next.error.kind, next.error.message ?? '')
       return next(e)
     })
     // a prompt with the link marker names the new chat the same as the other one, with a collaboration mark
-    on('classic.UserPromptSubmit', async ($, e, next) => {
+    on('classic.UserPromptSubmit', async ($, e, next) => totStop(next.signal, async () => {
       const ran = await next(e)
       const merk = KOPPEL_MERK.exec(e.prompt ?? '')
       return merk?.[2] ? { ...ran, sessionTitle: '⇄ ' + merk[2] } : ran
-    }).catch(async ($, e, next) => {
+    })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'classic.UserPromptSubmit', next.error.kind, next.error.message ?? '')
       return next(e)
     })
-    on('classic.SubagentStart', async ($, e, next) => {
+    on('classic.SubagentStart', async ($, e, next) => totStop(next.signal, async () => {
       const ran = await next(e)
       const h = await kaartHook($, { ...e })
       return typeof h?.additionalContext === 'string' ? { ...ran, additionalContext: [...(ran.additionalContext ?? []), h.additionalContext] } : ran
-    }).catch(async ($, e, next) => {
+    })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'classic.SubagentStart', next.error.kind, next.error.message ?? '')
       return next(e)
     })
@@ -41,7 +42,7 @@ export const haakKlassiek = (on: On): void => {
     // notes the agent of each call by its tool_use_id.
     const agentVan = new Map<string, string>()
     for (const tool of ['Read', 'Skill'] as const)
-      on('tool.call', { tool }, async ($, e, next) => {
+      on('tool.call', { tool }, async ($, e, next) => totStop(next.signal, async () => {
         if (e.agentId === undefined) return next(e)
         agentVan.set(e.tool_use_id, e.agentId)
         try {
@@ -49,9 +50,9 @@ export const haakKlassiek = (on: On): void => {
         } finally {
           agentVan.delete(e.tool_use_id)
         }
-      })
+      }))
     for (const tool of ['Read', 'Skill'] as const)
-      on('classic.PreToolUse', { tool }, async ($, e, next) => {
+      on('classic.PreToolUse', { tool }, async ($, e, next) => totStop(next.signal, async () => {
         const ran = await next(e)
         if (ran.deny !== undefined) return ran
         const env = e as unknown as { tool: string; tool_use_id: string; agentId?: string; agentType?: string; [argument: string]: unknown }
@@ -74,7 +75,7 @@ export const haakKlassiek = (on: On): void => {
           ...(h.updatedInput && typeof h.updatedInput === 'object' ? { updatedInput: h.updatedInput as Record<string, unknown> } : {}),
           ...(typeof h.additionalContext === 'string' ? { additionalContext: [...(ran.additionalContext ?? []), h.additionalContext] } : {}),
         }
-      }).catch(async ($, e, next) => {
+      })).catch(async ($, e, next) => {
         meldVeilig($, 'fout', 'classic.PreToolUse', next.error.kind, next.error.message ?? '')
         return next(e)
       })

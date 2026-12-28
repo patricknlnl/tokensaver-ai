@@ -109,3 +109,6 @@ export async function leesBeeldKeuze($: EngineInterface) {
 export async function leesBeeldMeer($: EngineInterface) {
   return (await $.fs.read(`${await map($)}/LeanMap/beeldmeer`).catch(() => '')).trim() === '1'
 }
+export async function leesBeeldUitvoer($: EngineInterface) {
+  return (await $.fs.read(`${await map($)}/LeanMap/beelduitvoer`).catch(() => '')).trim() === '1'
+}

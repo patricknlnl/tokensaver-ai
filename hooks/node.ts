@@ -12,7 +12,8 @@ export async function isNodeWeg($: EngineInterface): Promise<boolean> {
   return read($, nodeAtoom)
 }
 export async function kijkNode($: EngineInterface) {
-  kaartHookUit = false
+  kaartHookTot = 0
+  kaartHookMislukt = 0
   kaartHookRuns = 0
   let ok = false
   try {
@@ -38,10 +39,15 @@ export async function kijkNode($: EngineInterface) {
 // Any problem (no run, a failing run, a timeout, bad JSON) gives null: the event goes on as it was.
 // 15 s and not 5: the run itself takes well under a second, but a cold node start on a slow or scanned Windows pc, plus the map's own
 // node run inside it (3 s at most), went past 5 s at customers (18-12: 5 times on 2 installations, 0.61.28).
-// After one run that threw (a timeout, or node that cannot start; a failing exit code does not throw) the hook is skipped until the
-// next session start (kijkNode): where node itself hangs, a customer waits once, not at every read. The report carries how long the run took (whole seconds), the node version the start check found and whether it was
-// the first run since that check, so the next report shows where it hangs.
-let kaartHookUit = false
+// After a run that threw (a timeout, or node that cannot start; a failing exit code does not throw) the hook rests for five minutes, and
+// after three in a row it is skipped until the next session start (kijkNode): where node itself hangs, a customer waits a few times and not
+// at every read; where the computer was only busy for a moment, the map comes back within the same chat (28 Dec 2026: 17 times on 2
+// installations, each time gone for the rest of the chat). The report carries how long the run took (whole seconds), the node version the
+// start check found and whether it was the first run since that check, so the next report shows where it hangs.
+const KAART_RUST_MS = 5 * 60_000
+const KAART_MISLUKT_MAX = 3
+let kaartHookTot = 0 // no run before this time
+let kaartHookMislukt = 0
 let kaartHookRuns = 0
 
 // Shared with other files: read and set as nodeStaat.<name>.
@@ -54,20 +60,24 @@ export const nodeStaat = {
 }
 
 export async function kaartHook($: EngineInterface, invoer: Record<string, unknown>): Promise<Record<string, unknown> | null> {
-  if (kaartHookUit) return null
-  const eerste = kaartHookRuns++ === 0
+  if (kaartHookMislukt >= KAART_MISLUKT_MAX) return null
   const begin = await $.clock.now().catch(() => 0)
+  if (begin < kaartHookTot) return null
+  const eerste = kaartHookRuns++ === 0
   try {
     if (await read($, nodeAtoom)) return null
     const r = await $.process.run(['node', `${$.plugin.root}/hooks/kaart-hook.mjs`], { stdin: JSON.stringify(invoer), timeoutMs: 15_000 })
+    kaartHookMislukt = 0
     if (r.exitCode !== 0) return null
     const uit = JSON.parse(String(r.stdout ?? '').trim() || 'null')
     const h = uit?.hookSpecificOutput
     return h && typeof h === 'object' ? (h as Record<string, unknown>) : null
   } catch (x) {
     const tekst = String((x as Error)?.message ?? '')
-    kaartHookUit = true
-    const sec = Math.round(((await $.clock.now().catch(() => begin)) - begin) / 1000)
+    const nu = await $.clock.now().catch(() => begin)
+    kaartHookMislukt++
+    kaartHookTot = nu + KAART_RUST_MS
+    const sec = Math.round((nu - begin) / 1000)
     meldVeilig($, 'fout', 'kaart-hook', String((x as Error)?.name || 'stil'), `${tekst.slice(0, 120)} | ${sec}s | node ${nodeStaat.nodeVersie || 'onbekend'} | ${eerste ? 'eerste' : 'later'}`)
     return null
   }
