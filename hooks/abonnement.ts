@@ -8,17 +8,25 @@ import { aboMelding, boekLimieten, herstelAbo, ijk, isAbo, leegAbo, leesLimieten
 import type { Abo, Login } from './spaar'
 import { leesBoek, verbruikStaat } from './verbruik'
 
-// Subscription or API: the kind of login says it, and only a subscription reports limit windows. Asked once per chat.
+// Subscription or API: the kind of login says it, and only a subscription reports limit windows. A subscription is asked once per chat.
+// An API key is asked again after a minute: who signs in to a subscription halfway must not go on being charged as on the API.
 let bronNu: Bron | null = null
+let apiTot = -Infinity
+const API_GELDIG_MS = 60_000
 
 // Shared with other files: read and set as abonnementStaat.<name>.
 export const abonnementStaat = {
   planNu: '',
 }
 
+// Kinds of login that do not tell a subscription from the API.
+const ZEGT_NIETS = new Set(['', 'none', 'oauth-token', 'bearer'])
 let loginNu: Login = { soort: '', type: '', tier: '', naam: '' }
 export async function leesBron($: EngineInterface): Promise<Bron> {
-  if (bronNu !== null) return bronNu
+  if (bronNu === 'abo') return bronNu
+  const nu = await $.clock.now().catch(() => Infinity)
+  if (bronNu !== null && nu < apiTot) return bronNu
+  bronNu = null
   let soort = ''
   let heeftLimiet = false
   try {
@@ -31,6 +39,17 @@ export async function leesBron($: EngineInterface): Promise<Bron> {
   } catch {
     heeftLimiet = false
   }
+  // The engine does not tell a plugin of the person's own the identity, so an API key looked like no login. It does tell whether the
+  // session's credential is a key. Only that word is used: the key never reaches the plugin and the handle is dropped. No answer for a
+  // cloud provider or an own server: those stay not known, so nobody is charged on a guess.
+  if (!heeftLimiet && (soort === '' || soort === 'none')) {
+    try {
+      const wat = (await $.session.authorize())?.kind
+      if (wat === 'api-key' || wat === 'bearer') soort = wat
+    } catch {
+      // an older Claude Code without this question
+    }
+  }
   try {
     // the plan's name is in the login record the person's own config file keeps (in CLAUDE_CONFIG_DIR when that is set)
     const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || (await huisVan($))
@@ -41,8 +60,9 @@ export async function leesBron($: EngineInterface): Promise<Bron> {
     loginNu = { soort, type: '', tier: '', naam: '' }
   }
   abonnementStaat.planNu = planNaam(loginNu)
-  const bron: Bron = heeftLimiet || soort === 'claude.ai' ? 'abo' : soort === '' || soort === 'none' || soort === 'oauth-token' ? '' : 'api'
+  const bron: Bron = heeftLimiet || soort === 'claude.ai' ? 'abo' : ZEGT_NIETS.has(soort) ? '' : 'api'
   if (bron !== '') bronNu = bron // not known yet (no answer from the server): ask again later
+  apiTot = nu + API_GELDIG_MS
 
   return bron
 }
