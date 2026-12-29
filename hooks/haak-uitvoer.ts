@@ -8,6 +8,7 @@ import { tel } from './kasboek'
 import { isLezen, kort, slaOver } from './kort'
 import { promptRegel } from './logboek'
 import { map, meldVeilig } from './map'
+import { modelVan } from './model'
 import { magHier } from './open'
 import { totStop } from './rij'
 import { waarde } from './tabel'
@@ -80,9 +81,12 @@ export const haakUitvoer = (on: On): void => {
       const naam = e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)
       const pad = `${(await map($)).replaceAll('\\', '/')}/LeanMap/uit/${naam}.txt`
       const t = kort(s, pad, lezen)
-      if (t === s) {
-        const beeld = await uitvoerBeeld($, e, o, s, pad, lezen, 0, true).catch(() => null)
+      // One image of the whole output where it fits: for one that would be shortened too, when it costs less than the shortened text.
+      if (t === s || s.length <= waarde<number>('BEELD_HEEL_MAX', modelVan(e.agentId))) {
+        const beeld = await uitvoerBeeld($, e, o, s, pad, lezen, 0, true, t === s ? {} : { tegen: t.length }).catch(() => null)
         if (beeld) return { result: beeld, ...(ran.context ? { context: ran.context } : {}) } as never
+      }
+      if (t === s) {
         reden(lezen ? 'lezen' : 'middel', lang)
         if (!lezen || s.length <= waarde<number>('GRENS') || tip) return ran
         tip = true
@@ -98,8 +102,10 @@ export const haakUitvoer = (on: On): void => {
       bewaard.set(naam, false)
       naamVan.set(basis, naam)
       await telSchade($, 'kort', 1, 0).catch(() => undefined)
+      // too long for that: the shortened text as an image
+      const stuk = await uitvoerBeeld($, e, o, s, pad, lezen, 0, true, { ingekort: t }).catch(() => null)
 
-      return { result: { ...o, stdout: t }, ...(ran.context ? { context: ran.context } : {}) }
+      return { result: stuk ?? { ...o, stdout: t }, ...(ran.context ? { context: ran.context } : {}) }
     })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
       return next(e)

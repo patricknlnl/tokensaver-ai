@@ -50,7 +50,10 @@ export const haakKlassiek = (on: On): void => {
         } finally {
           agentVan.delete(e.tool_use_id)
         }
-      }))
+      })).catch(async ($, e, next) => {
+        meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+        return next(e)
+      })
     for (const tool of ['Read', 'Skill'] as const)
       on('classic.PreToolUse', { tool }, async ($, e, next) => totStop(next.signal, async () => {
         const ran = await next(e)

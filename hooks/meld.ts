@@ -78,7 +78,8 @@ export async function installatieNummer($: EngineInterface, lm: string): Promise
 export const schoon = (regel: string): string => {
   const t = regel
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<mail>')
-    .replace(/\b[A-Za-z]:[\\/][^\s"'<>|]*/g, '<pad>')
+    // a folder name can hold spaces (a person's name): everything up to the last slash belongs to the path
+    .replace(/\b[A-Za-z]:[\\/](?:[^"'<>|:\r\n]*[\\/])?[^\s"'<>|]*/g, '<pad>')
     .replace(/(^|[\s"'(=])(?:~|\/)(?:[^\s"'<>|]*\/)+[^\s"'<>|]*/g, '$1<pad>')
     .replace(/(?<![0-9a-fA-F])[0-9a-fA-F]{16,}(?![0-9a-fA-F])/g, '<hex>')
     .replace(/"[^"]*"/g, '"..."')
@@ -86,6 +87,10 @@ export const schoon = (regel: string): string => {
 
   return t.replace(/\s+/g, ' ').trim().slice(0, MAX_REGEL)
 }
+
+/** What a failed program says in a report: the last line of its error, with everything between quotes left out, so nothing of a file goes along. */
+export const laatsteRegel = (stderr: string): string =>
+  (stderr.trim().split('\n').at(-1) ?? '').replace(/'[^']*'|"[^"]*"/g, '…').replace(/(?:\b[A-Za-z]:[\\/]|[~/]).*?(?=: |$)/g, '<pad>').trim().slice(0, 120) || 'geen tekst'
 
 /** Counts one event today under (dag, t, plek, soort, regel). A new key past 500 is dropped. */
 export async function meld($: EngineInterface, lm: string, t: 'fout' | 'actie', plek: string, soort: string, regel?: string): Promise<void> {

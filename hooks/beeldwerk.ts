@@ -4,7 +4,8 @@ import { UITVOER_KOP, beeldEnv, beeldStand, beeldVoorModel, leesBeeldUit, loontB
 import { beeldLog, logRegel, reden } from './dagboek'
 import { tel } from './kasboek'
 import { leesBeeldKeuze, leesBeeldMeer, leesBeeldUitvoer } from './keuzes'
-import { chatId, map, meldVeilig } from './map'
+import { chatId, map, meldVeilig, telFout } from './map'
+import { laatsteRegel } from './meld'
 import { hulpModel, modelStaat, modelVan } from './model'
 import { pythonMetPIL } from './node'
 import { magHier } from './open'
@@ -37,6 +38,11 @@ export async function leesBeeld($: EngineInterface) {
     return false
   }
 }
+/** A drawing that failed is counted for the reports: how the program ended, the kind of its error and how long it took, never the text it drew. */
+export function meldTeken($: EngineInterface, bron: string, r: { exitCode: number | null; stderr: string }, ms: number) {
+  meldVeilig($, 'fout', 'beeld-tekenen', `${bron} exit ${r.exitCode}`, `${laatsteRegel(r.stderr)} | ${Math.round(ms / 1000)}s`)
+}
+
 export const tekstGelezen = new Set<string>() // files this chat read or changed as text: a Read of them is never answered with images
 export const alleenBeeld = new Set<string>() // files this chat read as images only: a change waits for a Read of the lines
 // What each file read as images added to the image counter (characters as text, as images): a Read of it as text afterwards takes
@@ -58,20 +64,28 @@ export async function beeldTerug($: EngineInterface, k: string) {
 export const MCP_DOET = /tabs_|screenshot|computer|javascript|form_input|navigate|click|create|update|delete|write|publish|edit|send|upload/i
 export const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer|javascript|form_input|navigate|click|list|search|query|status|create|update|delete|write|publish|edit/i
 
-  // Long output that was not shortened, as one image of the text (beeld.ts says when). null: give the text as it is.
-  export async function uitvoerBeeld($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean, erbij = 0, isOpdracht = false) {
-    if (!beeldwerkStaat.beeldAanNu || zelfuitStaat.vanzelf.uit.beeld || !magUitvoerBeeld(modelStaat.hoofdModelNu, e.agentId !== undefined, s.length, hulpModel.get(e.agentId ?? ''), beeldwerkStaat.beeldMeerNu || (isOpdracht && beeldwerkStaat.beeldUitvoerNu) ? beeldwerkStaat.beeldKeuzeNu : '') || beeldwerkStaat.tekenend >= 2) return null
+  // Long output as one image of the text (beeld.ts says when). null: give the text as it is. `hoe` is for an output the plugin shortens:
+  // `tegen`, the length of the shortened text that an image of the whole output must beat; `ingekort`, that shortened text, drawn and
+  // counted in place of the whole output, which still goes to the file.
+  export async function uitvoerBeeld($: EngineInterface, e: { agentId?: string; tool_use_id: string }, o: { stdout: string; stderr: string }, s: string, pad: string, lezen: boolean, erbij = 0, isOpdracht = false, hoe: { tegen?: number; ingekort?: string } = {}) {
+    const te = hoe.ingekort ?? s
+    if (!beeldwerkStaat.beeldAanNu || zelfuitStaat.vanzelf.uit.beeld || !magUitvoerBeeld(modelStaat.hoofdModelNu, e.agentId !== undefined, te.length, hulpModel.get(e.agentId ?? ''), beeldwerkStaat.beeldMeerNu || (isOpdracht && beeldwerkStaat.beeldUitvoerNu) ? beeldwerkStaat.beeldKeuzeNu : '') || beeldwerkStaat.tekenend >= 2) return null
     const merk = { ...padMerk(pad), ext: 'uitvoer' }
     const bron = pad.replace(/\.txt$/, '.beeld.txt')
-    const tekst = `${UITVOER_KOP(pad)}\n${s}${o.stderr ? `\n[stderr]\n${o.stderr}` : ''}`
+    const tekst = `${UITVOER_KOP(pad)}\n${te}${o.stderr ? `\n[stderr]\n${o.stderr}` : ''}`
     await $.fs.write(pad, s)
     await $.fs.write(bron, tekst)
     const start = await $.clock.now().catch(() => 0)
+    const stand = beeldStand(modelStaat.hoofdModelNu, e.agentId !== undefined, hulpModel.get(e.agentId ?? ''))
     beeldwerkStaat.tekenend++
     const r = await $.process
-      .run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), beeldStand(modelStaat.hoofdModelNu, e.agentId !== undefined, hulpModel.get(e.agentId ?? '')), `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
+      .run([...((await pythonMetPIL($)) ?? ['python']), `${$.plugin.root}/hooks/beeld.py`, bron, '1', String(tekst.split('\n').length), stand, `${(await map($)).replaceAll('\\', '/')}/LeanMap/beeld-uit`, e.tool_use_id.replace(/[^\w-]/g, '').slice(-40)], {
         timeoutMs: 30_000,
         env: beeldEnv(modelVan(e.agentId)),
+      })
+      .catch(x => {
+        telFout($, 'beeld-tekenen', 'uitvoer')(x) // whoever asked for the image gives the text instead and says nothing
+        throw x
       })
       .finally(() => {
         beeldwerkStaat.tekenend--
@@ -84,12 +98,14 @@ export const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer
 
       return null
     }
-    if (!u) return door(r.exitCode === waarde<number>('GEEN_GLYPHS', mdl) ? 'tekens' : 'fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
-    if (u.volgende !== 0 || u.paginas.length !== 1) return door('past-niet', { tekens: s.length })
-    if (!loontBeeld({ tekens: s.length, tokens: u.tokens + erbij / waarde<number>('TEKENS_PER_TOKEN', mdl) }, mdl)) return door('geen-winst', { tekens: s.length, tokens: u.tokens, erbij })
+    const isTekens = r.exitCode === waarde<number>('GEEN_GLYPHS', mdl)
+    if (!u && !isTekens) meldTeken($, 'uitvoer', r, ms)
+    if (!u) return door(isTekens ? 'tekens' : 'fout', { exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
+    if (u.volgende !== 0 || u.paginas.length !== 1) return door('past-niet', { tekens: te.length })
+    if (!loontBeeld({ tekens: hoe.tegen ?? te.length, tokens: u.tokens + erbij / waarde<number>('TEKENS_PER_TOKEN', mdl) }, mdl)) return door('geen-winst', { tekens: te.length, tokens: u.tokens, erbij })
     const b = (await $.fs.read(u.paginas[0] as string, { as: 'bytes' })) as { base64: string }
-    reden('beeld', s.length)
-    await tel($, (s.length / waarde<number>('TEKENS_PER_TOKEN', mdl)) * 2.05, (u.tokens + waarde<number>('KOP_TOKENS', mdl) + erbij / waarde<number>('TEKENS_PER_TOKEN', mdl)) * 2.05, 'beeld-tel', 'beeld-uitvoer')
+    if (hoe.ingekort === undefined) reden('beeld', s.length) // a shortened output already has its reason
+    await tel($, (te.length / waarde<number>('TEKENS_PER_TOKEN', mdl)) * 2.05, (u.tokens + waarde<number>('KOP_TOKENS', mdl) + erbij / waarde<number>('TEKENS_PER_TOKEN', mdl)) * 2.05, 'beeld-tel', 'beeld-uitvoer')
     await telSchade($, 'beeld', 1, 0).catch(() => undefined)
     alleenBeeld.add(padSleutel(pad))
     await beeldLog($, {
@@ -99,12 +115,13 @@ export const MCP_LETTERLIJK = /read_page|find|snapshot|tabs_|screenshot|computer
       lezen,
       hulp: e.agentId !== undefined,
       model: e.agentId !== undefined ? hulpModel.get(e.agentId) : modelStaat.hoofdModelNu,
-      stand: 'dicht',
+      stand,
+      ...(hoe.ingekort !== undefined ? { ingekort: s.length } : hoe.tegen !== undefined ? { heel: hoe.tegen } : {}),
       eerste: 1,
       regels: u.regels,
-      tekens: s.length,
+      tekens: te.length,
       tokens: u.tokens,
-      tekst: Math.ceil(s.length / waarde<number>('TEKENS_PER_TOKEN', mdl)),
+      tekst: Math.ceil(te.length / waarde<number>('TEKENS_PER_TOKEN', mdl)),
       paginas: 1,
       kolommen: u.kolommen,
       volgende: 0,

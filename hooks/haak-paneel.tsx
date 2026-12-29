@@ -2,6 +2,7 @@
 import type { On } from 'claude-code'
 import { paneelBouw } from './paneel-bouw'
 import { paneelGegevens } from './paneel-gegevens'
+import { meldVeilig } from './map'
 import { totStop } from './rij'
 import { tabDelen } from './tab-delen'
 import { tabInstellingen } from './tab-instellingen'
@@ -20,5 +21,8 @@ export const haakPaneel = (on: On): void => {
     if (g.p.tab === 'verbruik') return tabVerbruik($, g, b)
 
     return tabOverzicht($, g, b)
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'ui.paneel', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 }

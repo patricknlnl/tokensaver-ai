@@ -17,7 +17,7 @@ import { ketenBeurtLeeg, ketenHulp, ketenLog, ketenOpen, ketenSom, ketenTel, ket
 import { DENK, leesDenk } from './keuzes'
 import { beurtRegel, deelErbij, draadNaam, r6, soort as logSoort, verzoekRegel } from './logboek'
 import type { Deel as LogDeel } from './logboek'
-import { meldVeilig } from './map'
+import { meldVeilig, telFout } from './map'
 import { meldStuur } from './melding'
 import { hulpModel, modelStaat, vrij, zieDenk } from './model'
 import { warmZin } from './moment'
@@ -53,7 +53,7 @@ export const haakBeurtStap = (on: On): void => {
     const r = yield* next(lager ? { ...e, effort: g as 'low' | 'medium' } : e)
     const klaar = r?.usage && begon >= 0 ? await $.clock.now().catch(() => -1) : -1
     const logVerzoek = { deel: {} as LogDeel, kas: 0 }
-    if (r?.usage) await reken($, e.agentId ?? '', r.usage, logVerzoek).catch(() => undefined)
+    if (r?.usage) await reken($, e.agentId ?? '', r.usage, logVerzoek).catch(telFout($, 'turn.step', 'reken'))
     if (r?.usage && e.agentId === undefined) modelStaat.hoofdModelNu = r.usage.model
     if (r?.usage && e.agentId !== undefined) hulpModel.set(e.agentId, r.usage.model)
     if (r?.usage && e.agentId === undefined && verstuurd >= 0) {
@@ -68,8 +68,9 @@ export const haakBeurtStap = (on: On): void => {
             spaarboekStaat.spaarVuil = true
           }
           await logRegel($, { k: 'pauze', winst: r6(won), binnen: won > 0 ? 0 : 1 })
-        } catch {
+        } catch (x) {
           // the day book never stands in the way of the answer
+          telFout($, 'turn.step', 'pauze')(x)
         }
       }
       if (warmhoudStaat.warmSinds !== null)
@@ -83,8 +84,9 @@ export const haakBeurtStap = (on: On): void => {
             // shown at the moment itself, only when the pause was really saved
             if (won > 0) $.ui.log(warmZin(won, warmhoudStaat.warmKost, verstuurd - warmhoudStaat.warmSinds))
           }
-        } catch {
+        } catch (x) {
           // the day book never stands in the way of the answer
+          telFout($, 'turn.step', 'warm')(x)
         }
       warmhoudStaat.warmSinds = null
       warmhoudStaat.warmKost = 0
@@ -101,32 +103,37 @@ export const haakBeurtStap = (on: On): void => {
           deelErbij(logVerzoek.deel, GESCHAT, denkGeschat(r.usage), 0)
           spaarboekStaat.spaarVuil = true
         }
-      } catch {
+      } catch (x) {
         // counting never stands in the way of the answer
+        telFout($, 'turn.step', 'tellen')(x)
       }
     if (r?.usage) ketenTel(e.agentId ?? '', r.usage.output_tokens ?? 0, kosten(r.usage.model, r.usage))
     if (r?.usage) {
-      const u = r.usage
-      const n = stappen.get(e.agentId ?? '') ?? 0
-      // behind the count of this request (reken) in the same queue: that count fills in deel and kas
-      await kasRij.doe(() =>
-        logRegel(
-          $,
-          verzoekRegel({
-            draad: draadNaam(e.agentId),
-            u,
-            usd: kosten(u.model, u),
-            ms: klaar >= 0 ? klaar - begon : -1,
-            n,
-            deel: logVerzoek.deel,
-            kas: logVerzoek.kas,
-            effort: gestuurd,
-            lager,
-            stop: r.stopReason,
-            tools: r.toolUses?.length,
-          }),
-        ),
-      )
+      try {
+        const u = r.usage
+        const n = stappen.get(e.agentId ?? '') ?? 0
+        // behind the count of this request (reken) in the same queue: that count fills in deel and kas
+        await kasRij.doe(() =>
+          logRegel(
+            $,
+            verzoekRegel({
+              draad: draadNaam(e.agentId),
+              u,
+              usd: kosten(u.model, u),
+              ms: klaar >= 0 ? klaar - begon : -1,
+              n,
+              deel: logVerzoek.deel,
+              kas: logVerzoek.kas,
+              effort: gestuurd,
+              lager,
+              stop: r.stopReason,
+              tools: r.toolUses?.length,
+            }),
+          ),
+        )
+      } catch (x) {
+        telFout($, 'turn.step', 'logboek')(x)
+      }
     }
 
     return r
@@ -213,27 +220,27 @@ export const haakBeurtKlaar = (on: On): void => {
         // the counts of the requests first, or what follows saves the books without them; at most KAS_WACHT_MS of the hook's own time
         ['kasRij', async () => (kasRij.isBezig() ? Promise.race([kasRij.na(), $.clock.sleep(KAS_WACHT_MS)]) : undefined)],
         ['bewaarKas', async () => bewaarKas($)],
-        ['bewaarBoek', () => bewaarBoek($).catch(() => undefined)],
-        ['bewaarSpaar', () => bewaarSpaar($).catch(() => undefined)],
-        ['bewaarSchade', () => bewaarSchade($).catch(() => undefined)],
-        ['kijkVanzelf', () => kijkVanzelf($).catch(() => undefined)],
-        ['ijkAbo', () => ijkAbo($).catch(() => undefined)],
-        ['bewaarLimieten', () => bewaarLimieten($).catch(() => undefined)],
-        ['weekMelding', () => weekMelding($).catch(() => undefined)],
-        ['bewaarRedenen', () => bewaarRedenen($).catch(() => undefined)],
-        ['zetLui', async () => zetLui($, (await leesLui($)).klaar).catch(() => undefined)],
-        ['misschienDenk', () => misschienDenk($).catch(() => undefined)],
-        ['misschien', () => misschien($).catch(() => undefined)],
-        ['planWarm', () => planWarm($).catch(() => undefined)],
-        ['planPauze', () => planPauze($).catch(() => undefined)],
+        ['bewaarBoek', () => bewaarBoek($)],
+        ['bewaarSpaar', () => bewaarSpaar($)],
+        ['bewaarSchade', () => bewaarSchade($)],
+        ['kijkVanzelf', () => kijkVanzelf($)],
+        ['ijkAbo', () => ijkAbo($)],
+        ['bewaarLimieten', () => bewaarLimieten($)],
+        ['weekMelding', () => weekMelding($)],
+        ['bewaarRedenen', () => bewaarRedenen($)],
+        ['zetLui', async () => zetLui($, (await leesLui($)).klaar)],
+        ['misschienDenk', () => misschienDenk($)],
+        ['misschien', () => misschien($)],
+        ['planWarm', () => planWarm($)],
+        ['planPauze', () => planPauze($)],
       )
-      if (e.reason === 'answer' && !e.isAborted) afsluit.push(['planDuw', () => planDuw($).catch(() => undefined)])
+      if (e.reason === 'answer' && !e.isAborted) afsluit.push(['planDuw', () => planDuw($)])
       afsluit.push(['bewaarLog', async () => bewaarLog($)])
     }
     afsluit.push(['ververs', async () => {
       if (!e.agentId && (await ververs($))) $.ui.log(`tokensaver.ai: ${cijfers(await leesTelstand($))}`)
     }])
-    const klaar = await loopStappen(afsluit, next.signal, () => Date.now())
+    const klaar = await loopStappen(afsluit, next.signal, () => Date.now(), (naam, x) => telFout($, 'turn.complete', naam)(x))
     if (!klaar) return next(e)
 
     void meldStuur($).catch(() => undefined) // at most once an hour (meld.ts)

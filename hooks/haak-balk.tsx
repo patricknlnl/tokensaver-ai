@@ -4,6 +4,7 @@ import { lees, leesUit } from './aanuit'
 import { balk, leesTelstand } from './balk'
 import { overnameStaat } from './overname'
 import { geenPaneel, openPaneel } from './paneelstand'
+import { meldVeilig } from './map'
 import { totStop } from './rij'
 import { zet } from './schakel'
 import { t as tr } from './taal'
@@ -55,5 +56,8 @@ export const haakBalk = (on: On): void => {
       </Box>
       </Box>
     )
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'ui.balk', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 }

@@ -2,6 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { map, meldVeilig } from './map'
+import { laatsteRegel } from './meld'
 import { t as tr } from './taal'
 
 // Node.js: every server call of the plugin runs hooks/tegoed.mjs through node. Without node there is no account and no welcome credit.
@@ -46,6 +47,10 @@ export async function kijkNode($: EngineInterface) {
 // start check found and whether it was the first run since that check, so the next report shows where it hangs.
 const KAART_RUST_MS = 5 * 60_000
 const KAART_MISLUKT_MAX = 3
+// A run the engine cut short because the person interrupted the turn is no failure of node: no report and no rest. A timeout says "still
+// running after"; an abort that took longer than this can be a busy computer and still counts (29 Dec 2026: 2 reports of 1 s on 0.61.39).
+const KAART_ONDERBROKEN_MS = 5_000
+export const isOnderbroken = (tekst: string, ms: number) => /\baborted\s*$/.test(tekst) && ms < KAART_ONDERBROKEN_MS
 let kaartHookTot = 0 // no run before this time
 let kaartHookMislukt = 0
 let kaartHookRuns = 0
@@ -68,13 +73,17 @@ export async function kaartHook($: EngineInterface, invoer: Record<string, unkno
     if (await read($, nodeAtoom)) return null
     const r = await $.process.run(['node', `${$.plugin.root}/hooks/kaart-hook.mjs`], { stdin: JSON.stringify(invoer), timeoutMs: 15_000 })
     kaartHookMislukt = 0
-    if (r.exitCode !== 0) return null
+    if (r.exitCode !== 0) {
+      meldVeilig($, 'fout', 'kaart-hook', `exit ${r.exitCode}`, `${laatsteRegel(r.stderr ?? '')} | node ${nodeStaat.nodeVersie || 'onbekend'}`)
+      return null
+    }
     const uit = JSON.parse(String(r.stdout ?? '').trim() || 'null')
     const h = uit?.hookSpecificOutput
     return h && typeof h === 'object' ? (h as Record<string, unknown>) : null
   } catch (x) {
     const tekst = String((x as Error)?.message ?? '')
     const nu = await $.clock.now().catch(() => begin)
+    if (isOnderbroken(tekst, nu - begin)) return null
     kaartHookMislukt++
     kaartHookTot = nu + KAART_RUST_MS
     const sec = Math.round((nu - begin) / 1000)

@@ -49,3 +49,16 @@ export async function huisVan($: EngineInterface) {
 export async function chatId($: EngineInterface) {
   return (await $.session.id()).replace(/[^\w-]/g, '').slice(0, 40)
 }
+// Not a fault: the engine or the person stopped the step, or this way of running has no such call.
+const GEEN_FOUT = /not available in this mode|stopped by the engine|\baborted$/
+/** Per place the step that began last: when the engine stops a hook that takes too long, this is where it hung. */
+export const laatsteStap = new Map<string, string>()
+/** The `.catch` of a step whose failure stops nothing: the work goes on, and the report says which step failed and why. */
+export function telFout($: EngineInterface, plek: string, stap: string) {
+  laatsteStap.set(plek, stap)
+  return (x: unknown): undefined => {
+    const tekst = x instanceof Error ? x.message : String(x)
+    if (!GEEN_FOUT.test(tekst.trim())) meldVeilig($, 'fout', plek, stap, `${x instanceof Error ? x.name : 'stil'}: ${tekst}`)
+    return undefined
+  }
+}

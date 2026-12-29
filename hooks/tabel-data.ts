@@ -7,6 +7,7 @@ export const TABEL = {
     TEKENS_PER_TOKEN: { groep: 'beeld', soort: 'getal', uitleg: 'Characters per token of plain text, used to price the images', uitlegNl: 'Tekens per token van gewone tekst, om de beelden te prijzen', standaard: 2.05 },
     KOP_TOKENS: { groep: 'beeld', soort: 'getal', uitleg: 'Tokens counted for the line of text that comes with the images', uitlegNl: 'Tokens die worden gerekend voor de regel tekst die bij de beelden hoort', standaard: 150 },
     LOONT_FACTOR: { groep: 'beeld', soort: 'getal', uitleg: 'Images plus that line must cost at most this share of the text (loontBeeld)', uitlegNl: 'Beelden plus die regel mogen hoogstens dit deel van de tekst kosten (loontBeeld)', standaard: 0.7 },
+    BEELD_HEEL_MAX: { groep: 'beeld', soort: 'getal', uitleg: 'Up to this many characters an output that would be shortened is first tried whole, as one image', uitlegNl: 'Tot zoveel tekens wordt uitvoer die ingekort zou worden eerst in zijn geheel geprobeerd, als een beeld', standaard: 12000 },
     INDEX_VANAF: { groep: 'beeld', soort: 'getal', uitleg: 'From this many characters a memory index goes to a file that is read as images', uitlegNl: 'Vanaf zoveel tekens gaat een geheugenindex naar een bestand dat als beeld wordt gelezen', standaard: 4000 },
     GEEN_GLYPHS: { groep: 'beeld', soort: 'getal', uitleg: 'Exit code of the image script when too much text has no glyph in the font; the text then goes as text', uitlegNl: 'Exitcode van beeld.py als te veel tekst geen teken in het lettertype heeft; de tekst gaat dan als tekst', standaard: 3 },
     WOORDEN_VOOR: { groep: 'beeld', soort: 'getal', uitleg: 'Words kept before a value on a line with more than one value', uitlegNl: 'Woorden die bewaard blijven voor een waarde op een regel met meer dan één waarde', standaard: 2 },
@@ -147,7 +148,7 @@ export const TABEL = {
   regels: [
     // Forcing (BEELD_DWING) applies to every model since 0.35.0; BEELD_AUTO false for sonnet: its images come from the tool only.
     { programma: '*', model: '*', waarden: { BEELD_STAND: 'veilig', BEELD_DWING: true, BEELD_AUTO: true, BEELD_TOOL: true } },
-    { programma: 'claude-code', model: 'fable', waarden: { BEELD_STAND: 'dicht', BEELD_DWING: true } },
+    { programma: 'claude-code', model: 'fable', waarden: { BEELD_STAND: 'dicht', BEELD_DWING: true, BEELD_HEEL_MAX: 22000 } },
     { programma: 'claude-code', model: 'sonnet', waarden: { BEELD_STAND: 'midden', BEELD_AUTO: false } },
     { programma: 'claude-code', model: 'opus', waarden: { BEELD_STAND: 'midden' } },
     // Model families (the same for every program): rank, Fable budget, full name, family word, the lower paste limit for Fable.

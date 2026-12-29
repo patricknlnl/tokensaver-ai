@@ -15,7 +15,10 @@ export const haakZoekMag = (on: On): void => {
     const v = await next(e)
 
     return v.decision === 'ask' && v.rule === undefined && v.hook === undefined && v.plugin === undefined ? { decision: 'allow' as const } : v
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.check', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 }
 
 export const haakLessenBijFout = (on: On): void => {
@@ -42,7 +45,10 @@ export const haakLessenBijFout = (on: On): void => {
 
         return ran
       }
-    }))
+    })).catch(async ($, e, next) => {
+      meldVeilig($, 'fout', 'tool.call', next.error.kind, next.error.message ?? '')
+      return next(e)
+    })
   }
 }
 

@@ -116,7 +116,10 @@ export const haakKeten = (on: On): void => {
     }
 
     return { result: kopTekst, content: [{ type: 'text', text: kopTekst }, ...beelden, ...(lijstTekst ? [{ type: 'text', text: `Exact, per line:\n${lijstTekst}` }] : [])] } as never
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.keten', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
   on('tool.run', { tool: UITSLAG_TOOL }, async ($, e, next) => totStop(next.signal, async () => {
     meldVeilig($, 'actie', 'tool', 'keten_uitslag')
     const i = e as unknown as { gekozen?: unknown; uitslag?: unknown; reden?: unknown }
@@ -126,6 +129,9 @@ export const haakKeten = (on: On): void => {
     await ketenLog($, { k: 'uitslag', b: ketenlogStaat.ketenBeurtNr, uitslag: i.uitslag, gekozen, reden: typeof i.reden === 'string' ? i.reden.slice(0, 200) : '' })
 
     return { result: 'Noted.' } as never
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.keten', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
   // keten: eind
 }

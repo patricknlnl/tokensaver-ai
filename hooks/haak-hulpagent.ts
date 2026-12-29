@@ -21,7 +21,10 @@ export const haakHulpagent = (on: On): void => {
     const tekst = await verslag($, e, r).catch(() => null)
 
     return tekst === null ? r : { ...r, text: tekst }
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'agent.report', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
   on('agent.spawn', async ($, e, next) => totStop(next.signal, async () => {
     let wacht = 0 // ms this start waited, so that the first of its kind could write the cache
     const gestart = await (async () => {

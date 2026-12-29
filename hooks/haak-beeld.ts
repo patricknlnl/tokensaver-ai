@@ -5,7 +5,7 @@ import {
   BEELD_TOOL, DWING_KOP, GEHEUGEN, beeldEnv, beeldKop, beeldStand, beeldVoorModel, bekendeTaal, cijferLijst, exacteLijst, leesBeeldUit, loontBeeld,
   magDwingen, padMerk, padSleutel,
 } from './beeld'
-import { MCP_DOET, MCP_LETTERLIJK, alleenBeeld, beeldwerkStaat, tekstGelezen, telBeeld, uitvoerBeeld } from './beeldwerk'
+import { MCP_DOET, MCP_LETTERLIJK, alleenBeeld, beeldwerkStaat, meldTeken, tekstGelezen, telBeeld, uitvoerBeeld } from './beeldwerk'
 import { beeldLog, logRegel, reden } from './dagboek'
 import { draadNaam, soort as logSoort } from './logboek'
 import { chatId, map, meldVeilig } from './map'
@@ -154,7 +154,9 @@ export const haakLeesBeeld = (on: On): void => {
     })
     const ms = (await $.clock.now().catch(() => 0)) - start
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
-    if (!u) return door(r.exitCode === waarde<number>('GEEN_GLYPHS', modelVan(i.agentId)) ? 'tekens' : 'fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
+    const isTekens = r.exitCode === waarde<number>('GEEN_GLYPHS', modelVan(i.agentId))
+    if (!u && !isTekens) meldTeken($, 'lezen', r, ms)
+    if (!u) return door(isTekens ? 'tekens' : 'fout', { ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
     if (u.volgende !== 0) return door('past-niet', { regels: totaal, stand, ms })
     // numbers and codes are what a misread breaks unseen (17 December 2026: Verdana 8 gave 3 of 69 exact answers wrong, all digits),
     // so they come along as text, per line; what that costs counts in whether the images pay and in the saving
@@ -219,6 +221,7 @@ export const haakBeeldTool = (on: On): void => {
     const u = r.exitCode === 0 ? leesBeeldUit(r.stdout) : null
     const ms = (await $.clock.now().catch(() => 0)) - start
     if (!u) {
+      if (r.exitCode !== waarde<number>('GEEN_GLYPHS', modelVan(i.agentId))) meldTeken($, 'tool', r, ms)
       void beeldLog($, { k: 'fout', ...padMerk(i.path), hulp: i.agentId !== undefined, stand, eerste, aantal, ms, exit: r.exitCode, melding: (r.stderr || r.stdout).trim().slice(-200) })
 
       return { deny: `No image could be made (${(r.stderr || r.stdout).trim().slice(-200) || 'python or Pillow missing'}). Read the file with Read.` }
@@ -253,5 +256,8 @@ export const haakBeeldTool = (on: On): void => {
     })
 
     return { result: kop, content: [{ type: 'text', text: kop }, ...beelden] } as never
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'tool.beeld', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 }

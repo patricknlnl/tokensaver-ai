@@ -135,5 +135,8 @@ export const haakOpdracht = (on: On): void => {
         `Dollars at the official API prices of ${PRIJSDATUM}; the rows the amount is made of are kept per chat in LeanMap/geld-<chat>.json.`,
       )}`,
     }
-  }))
+  })).catch(async ($, e, next) => {
+    meldVeilig($, 'fout', 'command.run', next.error.kind, next.error.message ?? '')
+    return next(e)
+  })
 }
