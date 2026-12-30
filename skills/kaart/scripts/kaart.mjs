@@ -275,6 +275,8 @@ function vraag(o) { // the text of a user, or null if this line does not start a
   const t = plaatje + zin(ruw); if (!t.trim()) return null;
   return o.isCompactSummary ? '(summary of the turns before) ' + t : /^\s*<task-notification/.test(t) ? '(notification) ' + (/<summary>([\s\S]{0,2000}?)<\/summary>/.exec(t)?.[1] || t.replace(/<[^>]{1,60}>/g, ' ')) : /^\s*\[Request interrupted/.test(t) ? '(stopped by user)' : o.isMeta ? '(other session) ' + t : t;
 }
+// a limit, sign-in or API error Claude Code wrote into the chat as if the assistant said it: a chat that reads it back took it for its own
+const afz = o => o.isApiErrorMessage === true ? "(notice to that chat's account at that time, not about you)" : 'A';
 const tijd = t => { const d = new Date(typeof t === 'string' ? t : NaN); return isNaN(d) ? '' : new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
 const doel = x => { const i = x.input && typeof x.input === 'object' ? x.input : {}; return i.file_path || i.notebook_path || i.command || i.path || i.pattern || i.url || i.query || i.prompt || i.description || JSON.stringify(i); };
 const WIJZIGT = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -309,7 +311,7 @@ function toonBeurt(b, x, nr, res) {
     if (o.type === 'attachment' && o.attachment?.type === 'queued_command') { const p = o.attachment.prompt; if (!zet('Q+: ' + veilig(zin(typeof p === 'string' ? p : JSON.stringify(p ?? ''))).trim().slice(0, 1500))) break; continue; }
     let door = true;
     for (const s of stukken(o)) {
-      if (o.type === 'assistant' && s.type === 'text' && String(s.text || '').trim()) door = zet('A: ' + veilig(s.text).trim().slice(0, 4000));
+      if (o.type === 'assistant' && s.type === 'text' && String(s.text || '').trim()) door = zet(afz(o) + ': ' + veilig(s.text).trim().slice(0, 4000));
       else if (o.type === 'assistant' && s.type === 'tool_use') door = zet('> ' + schoon(String(s.name)) + ' ' + kort(veilig(doel(s)), 140));
       else if (s.type === 'tool_result' && res) { const c = s.content, t = typeof c === 'string' ? c : Array.isArray(c) ? c.map(y => y && y.type === 'text' ? y.text : '[' + (y && y.type) + ']').join('\n') : ''; door = zet((s.is_error ? '< error: ' : '< ') + kort(veilig(t), 600)); }
       if (!door) break;
@@ -328,7 +330,7 @@ function zoekChat(b, k, woord, res) {
     if (q !== null) delen.push(['Q', q]);
     else if (o.type === 'attachment' && o.attachment?.type === 'queued_command') delen.push(['Q+', typeof o.attachment.prompt === 'string' ? o.attachment.prompt : JSON.stringify(o.attachment.prompt ?? '')]);
     else for (const s of stukken(o)) {
-      if (o.type === 'assistant' && s.type === 'text') delen.push(['A', s.text]);
+      if (o.type === 'assistant' && s.type === 'text') delen.push([afz(o), s.text]);
       else if (o.type === 'assistant' && s.type === 'tool_use') delen.push(['>', s.name + ' ' + doel(s)]);
       else if (res && s.type === 'tool_result') delen.push(['<', typeof s.content === 'string' ? s.content : Array.isArray(s.content) ? s.content.map(y => y?.text || '').join('\n') : '']);
     }

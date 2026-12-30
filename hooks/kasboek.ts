@@ -7,6 +7,7 @@ import type { Geld } from './geld'
 import { dagVan } from './getallen'
 import { woord } from './logboek'
 import { chatId, map } from './map'
+import { bewaarHeel, toonBoek } from './reserve'
 import { maakRij } from './rij'
 import { TELLERS, isDeel, leegDeel } from './spaar'
 import type { Deel } from './spaar'
@@ -63,15 +64,19 @@ export async function laadKas($: EngineInterface): Promise<Geld> {
 
   return kasboekStaat.kas
 }
-export async function leesTotaal($: EngineInterface) {
-  try {
-    const o = JSON.parse(await $.fs.read(`${await map($)}/LeanMap/geld${await eigen($)}.json`)) as { usd?: unknown; sinds?: unknown }
-    if (Number.isFinite(o.usd) && typeof o.sinds === 'string') return { usd: o.usd as number, sinds: o.sinds }
-  } catch {
-    // first time
-  }
+// The sum of all chats (LeanMap/geld<account>.json): usd and the day it counts from.
+type Totaal = { usd: number; sinds: string }
+const geldigTotaal = (j: unknown): Totaal | null => {
+  const o = j as { usd?: unknown; sinds?: unknown } | null
 
-  return null
+  return o && typeof o === 'object' && Number.isFinite(o.usd) && typeof o.sinds === 'string' ? { usd: o.usd as number, sinds: o.sinds } : null
+}
+async function totaalPad($: EngineInterface) {
+  return `${await map($)}/LeanMap/geld${await eigen($)}.json`
+}
+// to show: a damaged or busy total shows the newest valid reserve or the last good read; a missing one is null, as before (reserve.ts)
+export async function leesTotaal($: EngineInterface): Promise<Totaal | null> {
+  return toonBoek<Totaal | null>($, await totaalPad($), geldigTotaal, () => null)
 }
 export function tel($: EngineInterface, voor: number, na: number, soort: 'kort' | 'start' | 'beeld-tel' = 'kort', actie = '') {
   void logRegel($, { k: 'bespaard', wat: soort, ...(actie ? { actie: woord(actie) } : {}), voor, na })
@@ -123,7 +128,6 @@ export async function beginDelen($: EngineInterface) {
 
   return kasboekStaat.delen
 }
-let totaalMis = 0
 export function bewaarKas($: EngineInterface) {
   return kasRij.doe(async () => {
     if (!kasboekStaat.kas || !kasboekStaat.vuil) return
@@ -132,17 +136,14 @@ export function bewaarKas($: EngineInterface) {
     const m = await map($)
     await $.fs.write(`${m}/LeanMap/geld-${await chatId($)}.json`, JSON.stringify(g))
     if (kasboekStaat.delen) await $.fs.write(await delenPad($), JSON.stringify(kasboekStaat.delen))
-    // every chat writes this file; one that cannot be read right now (another chat is halfway writing it) is not started over at once: the
-    // amount not yet added stays in g.usd - inTotaal and goes in next time. Only a file still unreadable three times in a row starts over.
-    const heel = await leesTotaal($)
-    if (!heel && (await $.fs.read(`${m}/LeanMap/geld${await eigen($)}.json`).then(() => true, () => false)) && ++totaalMis < 3) {
+    // every chat writes the total; a busy or bad one is not started over: the amount not yet added stays in g.usd - inTotaal and goes in
+    // with the next write (reserve.ts)
+    const ok = await bewaarHeel<Totaal>($, await totaalPad($), geldigTotaal, () => ({ usd: 0, sinds: g.sinds }), oud => ({ usd: oud.usd + g.usd - kasboekStaat.inTotaal, sinds: oud.sinds }))
+    if (!ok) {
       kasboekStaat.vuil = true // tried again on the next round
 
       return
     }
-    totaalMis = 0
-    const t = heel ?? { usd: 0, sinds: g.sinds }
-    await $.fs.write(`${m}/LeanMap/geld${await eigen($)}.json`, JSON.stringify({ usd: t.usd + g.usd - kasboekStaat.inTotaal, sinds: t.sinds }))
     kasboekStaat.inTotaal = g.usd
   })
 }

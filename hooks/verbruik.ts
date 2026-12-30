@@ -4,7 +4,7 @@ import { eigen } from './account'
 import { isBoek, leegBoek, voegSamen } from './instel'
 import type { Boek } from './instel'
 import { map } from './map'
-import { schrijfAls, versieVan } from './schrijf'
+import { bewaarHeel, toonBoek } from './reserve'
 
 // Shared with other files: read and set as verbruikStaat.<name>.
 export const verbruikStaat = {
@@ -18,23 +18,18 @@ export const verbruikStaat = {
 async function boekPad($: EngineInterface) {
   return `${await map($)}/LeanMap/verbruik${await eigen($)}.json`
 }
+const geldigBoek = (j: unknown): Boek | null => (isBoek(j) ? j : null)
+// to show: a damaged or busy book shows the newest valid reserve or the last good read, not nought (reserve.ts)
 export async function leesBoek($: EngineInterface): Promise<Boek> {
-  try {
-    const j: unknown = JSON.parse(await $.fs.read(await boekPad($)))
-
-    return isBoek(j) ? j : leegBoek()
-  } catch {
-    return leegBoek()
-  }
+  return toonBoek<Boek>($, await boekPad($), geldigBoek, leegBoek)
 }
 export async function bewaarBoek($: EngineInterface) {
   if (!verbruikStaat.tellerVuil) return
   const erbij = verbruikStaat.teller
   verbruikStaat.teller = leegBoek()
   verbruikStaat.tellerVuil = false
-  const pad = await boekPad($)
-  const v = await versieVan($, pad)
-  if (await schrijfAls($, pad, v, JSON.stringify(voegSamen(await leesBoek($), erbij)))) return
+  // not written: the booking goes back in memory and waits for the next write (reserve.ts)
+  if (await bewaarHeel<Boek>($, await boekPad($), geldigBoek, leegBoek, oud => voegSamen(oud, erbij))) return
   verbruikStaat.teller = voegSamen(erbij, verbruikStaat.teller)
   verbruikStaat.tellerVuil = true
 }

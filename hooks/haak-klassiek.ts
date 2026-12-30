@@ -1,6 +1,6 @@
 // The classic hooks: the map and the reading rules of kaart-hook.mjs, and the title of a linked chat.
 import type { On } from 'claude-code'
-import { KOPPEL_MERK } from './koppel'
+import { overnameNaam } from './overname'
 import { meldVeilig } from './map'
 import { kaartHook } from './node'
 import { openHier } from './open'
@@ -20,11 +20,11 @@ export const haakKlassiek = (on: On): void => {
       meldVeilig($, 'fout', 'classic.SessionStart', next.error.kind, next.error.message ?? '')
       return next(e)
     })
-    // a prompt with the link marker names the new chat the same as the other one, with a collaboration mark
+    // a prompt that takes a chat over names the new chat after it, with a mark in front (the app keeps a name the person gave)
     on('classic.UserPromptSubmit', async ($, e, next) => totStop(next.signal, async () => {
       const ran = await next(e)
-      const merk = KOPPEL_MERK.exec(e.prompt ?? '')
-      return merk?.[2] ? { ...ran, sessionTitle: '⇄ ' + merk[2] } : ran
+      const naam = overnameNaam(e.prompt ?? '')
+      return naam ? { ...ran, sessionTitle: naam } : ran
     })).catch(async ($, e, next) => {
       meldVeilig($, 'fout', 'classic.UserPromptSubmit', next.error.kind, next.error.message ?? '')
       return next(e)

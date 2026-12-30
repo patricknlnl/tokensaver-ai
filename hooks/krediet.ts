@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import { eigen } from './account'
 import { geldend } from './licentie'
 import { map } from './map'
+import { nieuwsteReserve, reserveNa } from './reserve'
 import { schrijfHeel } from './schrijf'
 import { echtTegoed, leesEchtUit, leesTegoed } from './tegoed'
 import type { Echt, Tegoed } from './tegoed'
@@ -61,7 +62,11 @@ async function leesTegoedTekst($: EngineInterface, pad: string): Promise<{ tekst
     }
   }
 
-  return tegoedGoed !== null ? { tekst: tegoedGoed, zeker: true } : { tekst, zeker: false }
+  if (tegoedGoed !== null) return { tekst: tegoedGoed, zeker: true }
+  // not readable in any attempt and no good read in this chat yet: the newest valid reserve of the file (reserve.ts), no rename here
+  const res = await nieuwsteReserve($, pad, j => (j === null || j === undefined ? null : j))
+
+  return res ? { tekst: res.tekst, zeker: true } : { tekst, zeker: false }
 }
 export async function leesTegoedRuw($: EngineInterface) {
   return leesTegoed((await leesTegoedTekst($, await tegoedPad($))).tekst)
@@ -83,6 +88,8 @@ export function opTegoed<T>($: EngineInterface, f: (ruw: Tegoed, tekst: string) 
       const nieuw = JSON.stringify(opslag)
       await schrijfHeel($, pad, nieuw)
       tegoedGoed = nieuw
+      // the reserve copy is not awaited: a failing copy never delays the credit (reserve.ts)
+      void reserveNa($, pad, nieuw)
     }
 
     return r.uit

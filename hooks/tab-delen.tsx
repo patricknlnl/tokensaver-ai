@@ -100,7 +100,7 @@ export async function tabDelen($: EngineInterface, g: PaneelGegevens, b: PaneelB
   }
   // a new empty chat first, so the request does not land in the open one; without one, the request is copied for pasting
   const neem = async (c: Deelchat) => {
-    const tekst = neemTekst(c.id8, c.pad) + (chatlijstStaat.deelKoppel ? "\n" + koppelRegel(c) : "")
+    const tekst = neemTekst(c.id8, c.pad, c.titel) + (chatlijstStaat.deelKoppel ? "\n" + koppelRegel(c) : "")
     // the host takes { id } or { messages } (not {}): an empty list of rows is the new, empty conversation
     const nieuw = await $.session.load({ messages: [] }).then(r => !!r && !r.skip, () => false)
     if (!nieuw) {

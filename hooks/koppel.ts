@@ -1,6 +1,6 @@
 // Chats that work together: the linked pairs and the line a linked chat gets when the other one grew.
 import type { EngineInterface } from 'claude-code'
-import { chatMappen, sessieNaam } from './deel'
+import { chatMappen, naamSchoon, sessieNaam } from './deel'
 import type { Deelchat } from './deel'
 import { huisVan, map } from './map'
 
@@ -81,7 +81,7 @@ export async function koppelIn<E extends { text: string; context?: string[] }>($
   }
 }
 export const koppelRegel = (c: Deelchat) => {
-  const titel = (c.titel || c.id8).replace(/[\]\r\n]/g, '').slice(0, 80)
+  const titel = naamSchoon(c.titel) || c.id8
   return `Link this chat with the other one: [tokensaver-link:${sessieNaam(c.pad)}|${titel}] (file ${c.pad}).`
 }
 // the linked pairs as they are on disk, read once per draw of the chat list (none when unreadable)

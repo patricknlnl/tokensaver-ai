@@ -7,11 +7,11 @@ import { koopAdres } from './koop'
 import { BIJNA_OP, echtVan, leesTegoedRuw, licentie, opTegoed, tegoedPad, wijzigTegoed } from './krediet'
 import { moetBetalen, planVoor } from './licentie'
 import { openWeg } from './open'
-import { schrijfAls, versieVan } from './schrijf'
+import { bewaarHeel } from './reserve'
 import { afTijden, neemStand, serverStaat, stuurAf } from './server'
-import { leegSpaar, voegSpaar } from './spaar'
+import { leegSpaar, schoonSpaar, voegSpaar } from './spaar'
 import type { SpaarBoek } from './spaar'
-import { leesSpaar, spaarPad, spaarboekStaat } from './spaarboek'
+import { spaarPad, spaarboekStaat } from './spaarboek'
 import { t as tr } from './taal'
 import { afrekening, echtTegoed, leesBijlaadUit, leesStandUit, leesTegoed, moetAfsturen, moetBijladen, oudOver, saldo, schrijfAf, voegCode } from './tegoed'
 import type { StandUit, Tegoed } from './tegoed'
@@ -110,11 +110,8 @@ export async function bewaarSpaar($: EngineInterface) {
   const erbij = spaarboekStaat.spaar
   spaarboekStaat.spaar = leegSpaar()
   spaarboekStaat.spaarVuil = false
-  const pad = await spaarPad($)
-  const v = await versieVan($, pad)
-  const oud = await leesSpaar($)
-  // not read whole, or written by another chat since the read: the booking stays here and goes with the next write
-  if (!oud || !(await schrijfAls($, pad, v, JSON.stringify(voegSpaar(oud, erbij))))) {
+  // not read whole, bad, or written by another chat since the read: the booking stays here and goes with the next write (reserve.ts)
+  if (!(await bewaarHeel<SpaarBoek>($, await spaarPad($), schoonSpaar, leegSpaar, oud => voegSpaar(oud, erbij)))) {
     spaarboekStaat.spaar = voegSpaar(erbij, spaarboekStaat.spaar)
     spaarboekStaat.spaarVuil = true
 

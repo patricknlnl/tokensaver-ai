@@ -156,12 +156,27 @@ export const uitlegRegels = (a: Abo): string[] => {
   )
   return uit
 }
-/** The request put ready in the prompt for one chat (not sent). The file is named in full: the kaart skill then finds it in any settings folder. */
-export const neemTekst = (id: string, pad: string) =>
-  t(
+// The marks in front of a chat's name: taken over from another chat, and working together with another chat.
+export const TEKEN_OVER = '\u21aa'
+export const TEKEN_SAMEN = '\u21c4'
+/** A chat's name as a request carries it: one line, no quotes or brackets, no mark from an earlier take-over, at most 80 long. */
+export const naamSchoon = (titel: string) =>
+  titel
+    .replace(/["[\]\s]+/g, ' ')
+    .replace(/^[\u21aa\u21c4\ufe0e\ufe0f ]+/, '')
+    .slice(0, 80)
+    .replace(/[\ud800-\udbff]$/, '')
+    .trim()
+/** The request put ready in the prompt for one chat (not sent). The file is named in full: the kaart skill then finds it in any
+ *  settings folder. The chat's own name goes with it: the new chat is named after it (overnameNaam). */
+export const neemTekst = (id8: string, pad: string, titel = '') => {
+  const naam = naamSchoon(titel)
+  const id = naam ? `"${naam}" (${id8})` : id8
+  return t(
     `Ga hier verder met chat ${id}. Gebruik de kaart-skill op het bestand ${pad}, lees wat erin staat en pak het werk op waar het gestopt is.`,
     `Continue here with chat ${id}. Use the kaart skill on the file ${pad}, read what is in it and pick up the work where it stopped.`,
   )
+}
 /** The request put ready in the prompt for merging chosen chats into this one (not sent). */
 export const samenTekst = (chats: { id8: string; pad: string }[]) => {
   const ids = chats.map(c => c.id8).join(', ')

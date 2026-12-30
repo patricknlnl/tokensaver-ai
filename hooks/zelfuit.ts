@@ -6,7 +6,7 @@ import { kaartPad } from './keuzes'
 import { map } from './map'
 import { boekSchade, isSchade, leegSchade, leegVanzelf, leesVanzelf, voegSchade, zetWeerAan, zetWeg } from './schade'
 import type { SchadeBoek, Vanzelf } from './schade'
-import { schrijfAls, versieVan } from './schrijf'
+import { bewaarHeel, toonBoek } from './reserve'
 
 // Shared with other files: read and set as zelfuitStaat.<name>.
 export const zelfuitStaat = {
@@ -19,23 +19,18 @@ let schadeVuil = false
 async function schadePad($: EngineInterface) {
   return `${await map($)}/LeanMap/schade${await eigen($)}.json`
 }
+const geldigSchade = (j: unknown): SchadeBoek | null => (isSchade(j) ? j : null)
+// to show: a damaged or busy book shows the newest valid reserve or the last good read, not nought (reserve.ts)
 export async function leesSchade($: EngineInterface): Promise<SchadeBoek> {
-  try {
-    const j: unknown = JSON.parse(await $.fs.read(await schadePad($)))
-
-    return isSchade(j) ? j : leegSchade()
-  } catch {
-    return leegSchade()
-  }
+  return toonBoek<SchadeBoek>($, await schadePad($), geldigSchade, leegSchade)
 }
 export async function bewaarSchade($: EngineInterface) {
   if (!schadeVuil) return
   const erbij = zelfuitStaat.schade
   zelfuitStaat.schade = leegSchade()
   schadeVuil = false
-  const pad = await schadePad($)
-  const v = await versieVan($, pad)
-  if (await schrijfAls($, pad, v, JSON.stringify(voegSchade(await leesSchade($), erbij)))) return
+  // not written: the booking goes back in memory and waits for the next write (reserve.ts)
+  if (await bewaarHeel<SchadeBoek>($, await schadePad($), geldigSchade, leegSchade, oud => voegSchade(oud, erbij))) return
   zelfuitStaat.schade = voegSchade(erbij, zelfuitStaat.schade)
   schadeVuil = true
 }

@@ -293,14 +293,22 @@ export const aboMelding = (bron: Bron, l: Login): { t: 'fout' | 'actie'; soort: 
   return standaardPrijs(planNaam(l)) > 0 ? { t: 'actie', soort: plan } : { t: 'fout', soort: plan, regel: 'no price known for this plan, counted as the lowest' }
 }
 export const MIN_PUNTEN = 3
+// Another chat's bookings of the last seconds are not in the file yet: a count at most this much lower is no reading.
+export const NOG_ONDERWEG = 5
 // `pct` is the weekly limit's percentage used now, `usd` the API value this machine has counted on the subscription so far.
-// A new window, or a count that went down (old days left the book), starts the measurement again; the last good rate stays.
+// A new window starts the measurement again; the last good rate stays. Every chat reports the percentage of its own last
+// answer, so one that sat still gives an older, lower one, or the window before: no reading. Until 0.61.39 that started
+// the measurement again there, the next real percentage then came with hardly any dollars, and too much credit was taken.
 export const ijk = (a: Abo, venster: string, pct: number, usd: number): Abo => {
-  if (!Number.isFinite(pct) || !Number.isFinite(usd)) return a
-  if (venster !== a.venster || pct < a.p1 || usd < a.u1) return { ...a, venster, p0: pct, u0: usd, p1: pct, u1: usd }
-  const nu = { ...a, p1: pct, u1: usd }
+  if (!Number.isFinite(pct) || !Number.isFinite(usd) || venster < a.venster) return a
+  if (venster !== a.venster) return { ...a, venster, p0: pct, u0: usd, p1: pct, u1: usd }
+  const minder = a.u1 - usd
+  if (pct < a.p1 || (minder > 0 && minder <= NOG_ONDERWEG)) return a
+  // old days left the book: the start of the measurement goes down with it
+  const u0 = minder > 0 ? a.u0 - minder : a.u0
+  const nu = { ...a, u0, p1: pct, u1: usd }
 
-  return pct - a.p0 >= MIN_PUNTEN && usd > a.u0 ? { ...nu, usdPerPct: (usd - a.u0) / (pct - a.p0) } : nu
+  return pct - a.p0 >= MIN_PUNTEN && usd > u0 ? { ...nu, usdPerPct: (usd - u0) / (pct - a.p0) } : nu
 }
 export const perWeek = (prijsMaand: number) => (prijsMaand * 12) / 52
 /** What a saving of `usdApi` (API value) is on this subscription: percent of the weekly limit and dollars of the price paid; null while not measured. */
@@ -309,7 +317,8 @@ export const aboWaarde = (a: Abo, usdApi: number): { pct: number; geld: number }
   if (!(a.usdPerPct >= MIN_USD_PER_PCT) || !(a.prijsMaand > 0)) return null
   const pct = usdApi / a.usdPerPct
 
-  return { pct, geld: (pct / 100) * perWeek(a.prijsMaand) }
+  // never more than the same use costs on the API: a rate that says so was measured wrong
+  return { pct, geld: Math.min(usdApi, (pct / 100) * perWeek(a.prijsMaand)) }
 }
 // 5% of the counted saving: the rate the owner chose for people who pay per token (3 Dec 2026).
 export const AANDEEL = 0.05

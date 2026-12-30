@@ -19,7 +19,7 @@ import { modelStaat, zorgModel } from './model'
 import { krapHulp, krapSkills } from './nasamen'
 import { isNodeWeg } from './node'
 import { uitVoor } from './open'
-import { overnameZet } from './overname'
+import { OVERNAME_LIMIET, overnameZet } from './overname'
 import { totStop } from './rij'
 import { leesTaal } from './taalkeuze'
 import { waarde } from './tabel'
@@ -157,8 +157,9 @@ export const haakBericht = (on: On): void => {
   // After a switch the model hears it once, with the next message.
   on('prompt.submit', async ($, e0, next) => totStop(next.signal, async () => {
     // a takeover or merge prompt: the chat's files are listed above the prompt until the AI has read them and the turn ends
-    await overnameZet($, typeof e0.text === 'string' ? e0.text : '').catch(() => undefined)
+    const neemtOver = await overnameZet($, typeof e0.text === 'string' ? e0.text : '').catch(() => false)
     e0 = await koppelIn($, e0)
+    if (neemtOver) e0 = { ...e0, context: [...(e0.context ?? []), OVERNAME_LIMIET] }
     await leesTaal($).catch(() => undefined)
     const nu = await leesVers($)
 
