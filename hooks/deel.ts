@@ -2,7 +2,7 @@
 // here. Pure: no $, no network, nothing written. Chat titles stay on the screen and are never sent anywhere.
 import { t } from './taal'
 import { dollar } from './geld'
-import { MIN_USD_PER_PCT, perWeek } from './spaar'
+import { perProcent, perWeek } from './spaar'
 import type { Abo } from './spaar'
 
 export const AANTAL = 20
@@ -119,8 +119,8 @@ export const samenRegel = (lijst: Samenvoeging[], id8: string): string => {
 /** Monthly list prices in dollars, from claude.com/pricing on 14 Dec 2026: Max (5 times Pro) and Ultra (10 times the weekly usage of Pro). */
 export const MAX_USD = 100
 export const ULTRA_USD = 200
-/** The API value of the whole weekly limit: the measured dollars per percent times 100. 0 while not measured. */
-export const weekWaarde = (a: Abo) => (a.usdPerPct >= MIN_USD_PER_PCT ? a.usdPerPct * 100 : 0)
+/** The API value of the whole weekly limit: the dollars per percent (perProcent) times 100. 0 while not measured. */
+export const weekWaarde = (a: Abo) => perProcent(a) * 100
 /**
  * How many times cheaper than API price the subscription is when its weekly limit is used in full: the API value of that limit over
  * the price of a week (perWeek), one decimal. Null when the subscription is not calibrated yet or the price is 0.

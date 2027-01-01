@@ -302,6 +302,8 @@ export const NOG_ONDERWEG = 5
 export const ijk = (a: Abo, venster: string, pct: number, usd: number): Abo => {
   if (!Number.isFinite(pct) || !Number.isFinite(usd) || venster < a.venster) return a
   if (venster !== a.venster) return { ...a, venster, p0: pct, u0: usd, p1: pct, u1: usd }
+  // the limit is full: work goes on as extra use, so the dollars rise and the percentage no longer does
+  if (pct >= 100 && a.p1 >= 100) return a
   const minder = a.u1 - usd
   if (pct < a.p1 || (minder > 0 && minder <= NOG_ONDERWEG)) return a
   // old days left the book: the start of the measurement goes down with it
@@ -311,22 +313,31 @@ export const ijk = (a: Abo, venster: string, pct: number, usd: number): Abo => {
   return pct - a.p0 >= MIN_PUNTEN && usd > u0 ? { ...nu, usdPerPct: (usd - u0) / (pct - a.p0) } : nu
 }
 export const perWeek = (prijsMaand: number) => (prijsMaand * 12) / 52
-/** What a saving of `usdApi` (API value) is on this subscription: percent of the weekly limit and dollars of the price paid; null while not measured. */
 export const MIN_USD_PER_PCT = 0.01
+/**
+ * The least one percent of the weekly limit is worth, in API dollars per dollar of the monthly price. The percentage is of the whole
+ * Claude account, the dollars are of this computer only: with work on a second computer, claude.ai or a phone the measurement comes
+ * out too low, and too much credit would be taken. Clean measurements on Max 20x ($200) gave $13.2 to $14.5 per percent (Dec 2026);
+ * the weekly usage of Pro, Max and Ultra goes up with the price (1, 5 and 10 times, claude.com/pricing, 14 Dec 2026).
+ */
+export const BODEM_PER_DOLLAR = 0.065
+/** API dollars per percent of the weekly limit, as used for the conversion: what was measured, never below the floor; 0 while not measured. */
+export const perProcent = (a: Abo) => (a.usdPerPct >= MIN_USD_PER_PCT ? Math.max(a.usdPerPct, a.prijsMaand * BODEM_PER_DOLLAR) : 0)
+/** What a saving of `usdApi` (API value) is on this subscription: percent of the weekly limit and dollars of the price paid; null while not measured. */
 export const aboWaarde = (a: Abo, usdApi: number): { pct: number; geld: number } | null => {
-  if (!(a.usdPerPct >= MIN_USD_PER_PCT) || !(a.prijsMaand > 0)) return null
-  const pct = usdApi / a.usdPerPct
+  const per = perProcent(a)
+  if (!(per > 0) || !(a.prijsMaand > 0)) return null
+  const pct = usdApi / per
 
-  // never more than the same use costs on the API: a rate that says so was measured wrong
-  return { pct, geld: Math.min(usdApi, (pct / 100) * perWeek(a.prijsMaand)) }
+  return { pct, geld: (pct / 100) * perWeek(a.prijsMaand) }
 }
 // 5% of the counted saving: the rate the owner chose for people who pay per token (3 Dec 2026).
 export const AANDEEL = 0.05
 // 10%: the rate for credit bought from the switch on (server tarief10). Credit from before the switch stays at AANDEEL (tegoed.ts afrekening).
 export const AANDEEL_NIEUW = 0.1
-/** The amount a share is taken of: really paid less on the API, plus the subscription's share where it could be measured. */
+/** The amount a share is taken of: really paid less on the API, plus the subscription's share where it could be measured. Below nought when it cost more than it saved: the settlement carries that on. */
 export const grondslag = (vak: Herkomst, a: Abo): { bedrag: number; isAboGemeten: boolean } => {
-  const w = vak.abo > 0 ? aboWaarde(a, vak.abo) : { pct: 0, geld: 0 }
+  const w = vak.abo !== 0 ? aboWaarde(a, vak.abo) : { pct: 0, geld: 0 }
 
   return { bedrag: vak.api + (w?.geld ?? 0), isAboGemeten: w !== null }
 }

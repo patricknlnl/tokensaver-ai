@@ -6,7 +6,7 @@ import { datum } from './getallen'
 import { aannameTekst, bronTekst, prijsRegels } from './instel'
 import type { PaneelBouw } from './paneel-bouw'
 import type { PaneelGegevens } from './paneel-gegevens'
-import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, ONDERDELEN, limietNaam, perWeek } from './spaar'
+import { GESCHAT, GESCHAT_FABLE, GESCHAT_MODEL, GESCHAT_ZELF, MIN_PUNTEN, ONDERDELEN, limietNaam, perProcent, perWeek } from './spaar'
 import { ONDERDEEL_EN, t as tr } from './taal'
 
 export async function tabVerbruik($: EngineInterface, g: PaneelGegevens, b: PaneelBouw) {
@@ -42,10 +42,10 @@ export async function tabVerbruik($: EngineInterface, g: PaneelGegevens, b: Pane
           {(bron === 'abo' || sb.totaal.abo > 0) && (
             <Text dimColor>
               {abo.prijsMaand > 0
-                ? abo.usdPerPct > 0
+                ? perProcent(abo) > 0
                   ? tr(
-                      `Omrekening: $${abo.prijsMaand} per maand is ${usd(perWeek(abo.prijsMaand))} per week; 1% van je weeklimiet is ${usd(abo.usdPerPct)} API-waarde (gemeten).`,
-                      `Conversion: $${abo.prijsMaand} a month is ${usd(perWeek(abo.prijsMaand))} a week; 1% of your weekly limit is ${usd(abo.usdPerPct)} API value (measured).`,
+                      `Omrekening: $${abo.prijsMaand} per maand is ${usd(perWeek(abo.prijsMaand))} per week; 1% van je weeklimiet is ${usd(perProcent(abo))} API-waarde (${perProcent(abo) > abo.usdPerPct ? 'ondergrens voor je abonnement: op deze computer is minder gemeten, bijvoorbeeld door werk op een andere computer' : 'gemeten'}).`,
+                      `Conversion: $${abo.prijsMaand} a month is ${usd(perWeek(abo.prijsMaand))} a week; 1% of your weekly limit is ${usd(perProcent(abo))} API value (${perProcent(abo) > abo.usdPerPct ? 'the least for your plan: less was measured on this computer, for example because you also work on another one' : 'measured'}).`,
                     )
                   : tr(
                       `Omrekening naar je abonnement ($${abo.prijsMaand} per maand) wordt nog gemeten: nog ${Math.max(0, MIN_PUNTEN - (abo.p1 - abo.p0)).toFixed(1)} procentpunt verbruik nodig.`,
